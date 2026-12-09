@@ -96,6 +96,10 @@ struct DiskBar: View {
                             .help("Space comes back only after you empty the Trash in Finder.")
                     }
                     LegendDot(color: .gray.opacity(0.4), text: "Free \(ByteFormat.string(disk.free))")
+                    if model.safeTotal > 0 {
+                        LegendDot(color: .green, text: "Safe to clear \(ByteFormat.string(model.safeTotal))")
+                            .help("See Recommendations.")
+                    }
                     Spacer()
                     Text("of \(ByteFormat.string(disk.total))").foregroundStyle(.secondary)
                 }

@@ -5,10 +5,12 @@ import SwiftUI
 struct TrashConfirmView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var checkedYourCall = false
 
     var body: some View {
         let items = model.pendingTrash
         let total = items.reduce(Int64(0)) { $0 + $1.size }
+        let yourCall = items.filter { model.yourCallPaths.contains($0.path) }
         VStack(alignment: .leading, spacing: 14) {
             Label(
                 items.count == 1 ? "Move this to the Trash?" : "Move these \(items.count) items to the Trash?",
@@ -29,6 +31,9 @@ struct TrashConfirmView: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
+                    if model.yourCallPaths.contains(item.path) {
+                        LabelPill(label: .yourCall)
+                    }
                     Text(ByteFormat.string(item.size)).monospacedDigit()
                 }
             }
@@ -42,6 +47,24 @@ struct TrashConfirmView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
+            if !yourCall.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(
+                        "\(yourCall.count) of these \(yourCall.count == 1 ? "is" : "are") marked Your call (\(ByteFormat.string(yourCall.reduce(0) { $0 + $1.size })))",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.orange)
+                    .font(.callout.weight(.semibold))
+                    Text("They may be your own files or app data you can't download again.")
+                        .font(.callout)
+                    Toggle("I've checked these and want them in the Trash", isOn: $checkedYourCall)
+                        .toggleStyle(.checkbox)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.orange.opacity(0.1)))
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
@@ -51,6 +74,7 @@ struct TrashConfirmView: View {
                 .keyboardShortcut(.cancelAction)
                 Button("Move to Trash", role: .destructive) { model.confirmTrash() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(!yourCall.isEmpty && !checkedYourCall)
             }
         }
         .padding(20)

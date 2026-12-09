@@ -21,6 +21,14 @@ final class AppModel {
     var notice: String?
     var history: [CleanupRecord] = []
     private(set) var safety = SafetyGuard()
+    var recommendations: [Recommendation] = []
+    /// Item paths ticked on the Recommendations screen.
+    var selectedPaths: Set<String> = []
+    /// Bundle ids of apps open right now (for "Quit Telegram first").
+    var runningBundleIDs: Set<String> = []
+    /// The id of a command card that is running.
+    var runningCommand: String?
+    private var selectionReady = false
 
     let home = NSHomeDirectory()
     private let historyStore = HistoryStore()
@@ -32,6 +40,7 @@ final class AppModel {
         history = historyStore.records
         showSetup = !hasFullDiskAccess
         refreshSafety()
+        refreshRecommendations()
     }
 
     // MARK: Scanning
@@ -65,6 +74,7 @@ final class AppModel {
         scanning = false
         disk = DiskInfo.current()
         refreshSafety()
+        if outcome != nil { refreshRecommendations(resetSelection: true) }
     }
 
     func cancelScan() {
@@ -99,6 +109,7 @@ final class AppModel {
             }
         }
         if let result { saveInBackground(result) }
+        refreshRecommendations()
         history = historyStore.records
         disk = DiskInfo.current()
 
@@ -130,6 +141,73 @@ final class AppModel {
         return nil
     }
 
+    // MARK: Recommendations
+
+    func refreshRecommendations(resetSelection: Bool = false) {
+        guard let result else {
+            recommendations = []
+            return
+        }
+        let home = home
+        Task.detached(priority: .utility) { [weak self] in
+            let names = InstalledApps.names(home: home)
+            var engine = RecommendationEngine(home: home, scan: result, installedBundleIDs: Set(names.keys))
+            engine.appNames = names
+            let found = engine.run()
+            await self?.apply(found, resetSelection: resetSelection)
+        }
+    }
+
+    private func apply(_ found: [Recommendation], resetSelection: Bool) {
+        recommendations = found
+        let valid = Set(found.flatMap(\.items).map(\.path))
+        if resetSelection || !selectionReady {
+            // Safe items start ticked; "your call" items never do.
+            selectedPaths = Set(
+                found.filter { $0.label == .safe && mustQuit($0) == nil }.flatMap(\.items).map(\.path))
+            selectionReady = true
+        } else {
+            selectedPaths.formIntersection(valid)
+        }
+    }
+
+    var yourCallPaths: Set<String> {
+        Set(recommendations.filter { $0.label == .yourCall }.flatMap(\.items).map(\.path))
+    }
+
+    var safeTotal: Int64 {
+        recommendations.filter { $0.label == .safe }.reduce(0) { $0 + $1.size }
+    }
+
+    /// The name of an app that must be closed before this card can be cleared, if one is open.
+    func mustQuit(_ rec: Recommendation) -> String? {
+        guard let id = rec.quitFirst.first(where: { runningBundleIDs.contains($0) }) else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? id
+    }
+
+    func runCommand(_ rec: Recommendation) {
+        guard let command = rec.command, runningCommand == nil else { return }
+        runningCommand = rec.id
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let run = ShellRunner.run(command.shellLine)
+            await self?.commandFinished(command, run.status, run.output)
+        }
+    }
+
+    private func commandFinished(_ command: CleanCommand, _ status: Int32, _ output: String) {
+        runningCommand = nil
+        let lastLines = output.split(separator: "\n").suffix(6).joined(separator: "\n")
+        notice =
+            status == 0
+            ? "\(command.display) finished. Scan again to see the new sizes.\n\(lastLines)"
+            : "\(command.display) didn't work (code \(status)).\n\(lastLines)"
+        disk = DiskInfo.current()
+    }
+
+    func refreshRunning() {
+        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+    }
+
     // MARK: Helpers
 
     var trashSize: Int64 {
@@ -153,6 +231,7 @@ final class AppModel {
         var running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path })
         running.insert(Bundle.main.bundlePath)
         safety = SafetyGuard(home: home, protectedPaths: running)
+        refreshRunning()
     }
 
     private func saveInBackground(_ result: ScanResult) {
