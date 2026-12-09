@@ -2,14 +2,16 @@ import MacSpaceCore
 import SwiftUI
 
 enum Screen: String, CaseIterable, Identifiable {
-    case overview, bigFiles, history
+    case overview, recommendations, bigFiles, memory, history
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview: return "Overview"
+        case .recommendations: return "Recommendations"
         case .bigFiles: return "Big files"
+        case .memory: return "Memory"
         case .history: return "History"
         }
     }
@@ -17,7 +19,9 @@ enum Screen: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: return "chart.pie"
+        case .recommendations: return "sparkles"
         case .bigFiles: return "doc.richtext"
+        case .memory: return "memorychip"
         case .history: return "clock.arrow.circlepath"
         }
     }
@@ -41,12 +45,16 @@ struct ContentView: View {
                     NoticeBar(text: notice) { model.notice = nil }
                 }
                 Group {
-                    if model.result == nil && !model.scanning {
+                    if screen == .memory {
+                        MemoryView()
+                    } else if model.result == nil && !model.scanning {
                         FirstScanView()
                     } else {
                         switch screen ?? .overview {
                         case .overview: OverviewView()
+                        case .recommendations: RecommendationsView()
                         case .bigFiles: BigFilesView()
+                        case .memory: MemoryView()
                         case .history: HistoryView()
                         }
                     }
