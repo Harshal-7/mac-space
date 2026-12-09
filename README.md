@@ -3,10 +3,18 @@
 A small, native Mac app that shows what fills your disk and helps you clear it safely.
 
 - **Overview**: how full the disk is, and a ring chart of your biggest folders. Click a slice to look inside.
+- **Recommendations**: things you can clear, found automatically: app caches, `.next` build folders, `node_modules` in projects you haven't touched for 60 days, the pnpm store, Chrome's on-device AI model, Claude's Cowork VM, Telegram/WhatsApp media, Docker data, old Downloads, big videos and leftovers from removed apps. Each one says what it is in plain words and is labelled **Safe** (comes back by itself) or **Your call** (never ticked for you, and needs an extra confirm).
 - **Big files**: every file over a size you pick (default 500 MB), with Show in Finder and Move to Trash.
+- **Memory**: how full your RAM is, which apps use the most (with Quit), Homebrew services like MySQL with Stop/Start, and what starts at login.
 - **History**: everything you moved to the Trash, with **Put back**.
 
-Coming next: Recommendations (caches, build folders, old `node_modules`, app leftovers, each labelled *Safe* or *Your call*) and a Memory screen (apps using the most RAM, Homebrew services, login items).
+## Install
+
+1. Download `MacSpace-<version>.dmg` from [Releases](https://github.com/Harshal-7/mac-space/releases) and drag **Mac Space** into Applications.
+2. Open it. When macOS says it can't check the app, click **Done** (not Move to Trash).
+3. Open System Settings → Privacy & Security, scroll down to "Mac Space was blocked", click **Open Anyway** and enter your password.
+
+Mac Space is free and not sold through Apple, which is why macOS asks once. Updates keep Full Disk Access because every version is signed with the same certificate.
 
 ## Safe by design
 
@@ -31,6 +39,15 @@ swift format lint -r Sources Tests
 ```
 
 With only the Command Line Tools, the scripts build against the newest macOS 26 SDK, because the macOS 27 SDK's SwiftUI needs a plugin that ships only with Xcode.
+
+## Making a release
+
+```bash
+scripts/make-cert.sh     # once: free signing certificate in your login keychain (asks for your password)
+scripts/release.sh       # dist/MacSpace-<version>.dmg, then run the gh command it prints
+```
+
+The certificate lives only in the release-maker's login keychain ("Mac Space Signing"), never in this repo.
 
 ## Speed
 
