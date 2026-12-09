@@ -1,8 +1,59 @@
 import MacSpaceCore
 import SwiftUI
 
+/// Words and symbols for each section of Recommendations.
+extension CleanGroup {
+    var symbol: String {
+        switch self {
+        case .caches: return "archivebox.fill"
+        case .developer: return "hammer.fill"
+        case .appData: return "square.stack.3d.up.fill"
+        case .downloads: return "arrow.down.circle.fill"
+        case .media: return "film.fill"
+        case .leftovers: return "shippingbox.fill"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .caches: return "App caches"
+        case .developer: return "Developer files"
+        case .appData: return "Apps' downloaded data"
+        case .downloads: return "Old downloads"
+        case .media: return "Big videos"
+        case .leftovers: return "Leftovers from deleted apps"
+        }
+    }
+
+    var intro: String {
+        switch self {
+        case .caches:
+            return "Temporary files apps keep so they load faster. Apps rebuild what they need, so clearing is safe."
+        case .developer:
+            return "Files your code tools create and can create again."
+        case .appData:
+            return "Big data some apps keep on this Mac. Check each one: some of it can't be downloaded again."
+        case .downloads:
+            return "Files you downloaded a while ago. Only you know if you still need them."
+        case .media:
+            return "Large videos on this Mac. Move the ones you want to keep to an external drive first."
+        case .leftovers:
+            return "Settings and files left behind by apps that are no longer installed."
+        }
+    }
+
+    /// Every rule in a group shares one label, so the section header shows it once.
+    var label: CleanLabel {
+        switch self {
+        case .caches, .developer: return .safe
+        case .appData, .downloads, .media, .leftovers: return .yourCall
+        }
+    }
+}
+
 struct RecommendationsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("collapsedGroups") private var collapsedRaw = ""
 
     var body: some View {
         let recs = model.recommendations
@@ -13,219 +64,309 @@ struct RecommendationsView: View {
         VStack(spacing: 0) {
             if recs.isEmpty {
                 ContentUnavailableView(
-                    "Nothing to suggest right now", systemImage: "sparkles",
-                    description: Text("Scan again after a while. Caches and build folders grow back over time."))
+                    "Nothing to clear right now", systemImage: "sparkles",
+                    description: Text("Caches and build folders grow back over time. Scan again in a week or two."))
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack(alignment: .firstTextBaseline, spacing: 18) {
-                            Summary(value: model.safeTotal, label: "Safe to clear", color: .green)
-                            Summary(value: yourCallTotal, label: "Your call", color: .orange)
-                            Spacer()
-                            Button("Tick all safe") { tickSafe() }
-                            Button("Untick all") { model.selectedPaths = [] }
-                        }
-                        Text(
-                            "**Safe** comes back by itself when needed. **Your call** is your own stuff, so it is never ticked for you. Everything goes to the Trash first."
-                        )
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                Page {
+                    PageIntro(text: Screen.recommendations.intro)
+                    HStack(alignment: .top, spacing: Theme.Space.xl) {
+                        StatTile(
+                            value: ByteFormat.string(model.safeTotal), label: "Safe to clear", color: Theme.safe,
+                            help: "Comes back by itself when needed.")
+                        StatTile(
+                            value: ByteFormat.string(yourCallTotal), label: "Your call", color: Theme.yourCall,
+                            help: "Your own files or data. Never ticked for you.")
+                        StatTile(value: ByteFormat.string(chosenSize), label: "Selected")
+                        Spacer(minLength: 0)
+                    }
+                    Text(
+                        "**Safe** items come back by themselves when needed. **Your call** items are your own files or data, so they're never ticked for you. Everything goes to the Trash first, so you can put it back."
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                        ForEach(CleanGroup.allCases, id: \.self) { group in
-                            let inGroup = recs.filter { $0.group == group }
-                            if !inGroup.isEmpty {
-                                Text(group.rawValue)
-                                    .font(.title3.weight(.semibold))
-                                    .padding(.top, 6)
-                                ForEach(inGroup) { rec in RecommendationCard(rec: rec) }
-                            }
+                    ForEach(CleanGroup.allCases, id: \.self) { group in
+                        let inGroup = recs.filter { $0.group == group }
+                        if !inGroup.isEmpty {
+                            RecommendationSection(
+                                group: group, recs: inGroup,
+                                isExpanded: Binding(
+                                    get: { !collapsed.contains(group.rawValue) },
+                                    set: { setExpanded(group, $0) }))
                         }
                     }
-                    .padding(20)
                 }
             }
 
-            HStack {
+            ActionBar {
                 Text(
                     chosen.isEmpty
                         ? "Tick items to clear them."
-                        : "\(chosen.count) selected · \(ByteFormat.string(chosenSize))"
+                        : "\(chosen.count) \(chosen.count == 1 ? "item" : "items") selected · \(ByteFormat.string(chosenSize))"
                 )
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-                Spacer()
-                Button("Move selected to Trash…") { model.askToTrash(chosen) }
+            } trailing: {
+                // One button instead of a menu, so nothing pops out below the window.
+                if chosen.isEmpty {
+                    Button("Tick All Safe") { tickSafe() }
+                        .disabled(
+                            !model.recommendations.contains { $0.label == .safe && !model.tickablePaths($0).isEmpty })
+                } else {
+                    Button("Untick All") { model.selectedPaths = [] }
+                }
+                Button("Move to Trash", systemImage: "trash") { model.askToTrash(chosen) }
+                    .labelStyle(.titleAndIcon)
                     .buttonStyle(.borderedProminent)
                     .disabled(chosen.isEmpty)
             }
-            .padding(12)
-            .background(.bar)
         }
         .onAppear { model.refreshRunning() }
     }
 
+    private var collapsed: Set<String> {
+        Set(collapsedRaw.split(separator: ",").map(String.init))
+    }
+
+    private func setExpanded(_ group: CleanGroup, _ expanded: Bool) {
+        var set = collapsed
+        if expanded { set.remove(group.rawValue) } else { set.insert(group.rawValue) }
+        collapsedRaw = set.sorted().joined(separator: ",")
+    }
+
     private func tickSafe() {
-        let safe = model.recommendations.filter { $0.label == .safe && model.mustQuit($0) == nil }
-        model.selectedPaths.formUnion(safe.flatMap(\.items).map(\.path))
+        let safe = model.recommendations.filter { $0.label == .safe }
+        model.selectedPaths.formUnion(safe.flatMap { model.tickablePaths($0) })
     }
 }
 
-private struct Summary: View {
-    let value: Int64
-    let label: String
-    let color: Color
+extension AppModel {
+    /// Paths of a recommendation that can be ticked right now (not a command, its app isn't open, not blocked).
+    func tickablePaths(_ rec: Recommendation) -> [String] {
+        guard rec.command == nil, mustQuit(rec) == nil else { return [] }
+        return rec.items.map(\.path).filter { blockReason($0) == nil }
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(ByteFormat.string(value))
-                .font(.title.weight(.semibold))
-                .monospacedDigit()
-            Label(label, systemImage: "circle.fill")
-                .font(.callout)
-                .foregroundStyle(color)
+    func checkState(_ paths: [String]) -> CheckState {
+        let ticked = paths.filter { selectedPaths.contains($0) }.count
+        if ticked == 0 || paths.isEmpty { return .off }
+        return ticked == paths.count ? .on : .mixed
+    }
+
+    /// Ticks all when some or none are ticked; unticks all when all are.
+    func toggle(_ paths: [String]) {
+        if checkState(paths) == .on {
+            selectedPaths.subtract(paths)
+        } else {
+            selectedPaths.formUnion(paths)
         }
     }
 }
 
-struct LabelPill: View {
-    let label: CleanLabel
+/// A collapsible card for one group, with a checkbox that ticks the whole group.
+struct RecommendationSection: View {
+    @Environment(AppModel.self) private var model
+    let group: CleanGroup
+    let recs: [Recommendation]
+    @Binding var isExpanded: Bool
 
     var body: some View {
-        Text(label == .safe ? "Safe" : "Your call")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Capsule().fill((label == .safe ? Color.green : .orange).opacity(0.18)))
-            .foregroundStyle(label == .safe ? Color.green : .orange)
+        let paths = recs.flatMap { model.tickablePaths($0) }
+        let total = recs.reduce(Int64(0)) { $0 + $1.size }
+        let tint = group.label == .safe ? nil : Theme.yourCall
+
+        Card(padding: 0, spacing: 0) {
+            HStack(spacing: Theme.Space.m) {
+                CheckBox(state: model.checkState(paths), tint: tint, disabled: paths.isEmpty) { model.toggle(paths) }
+                    .help("Tick or untick everything in \(group.title)")
+                Image(systemName: group.symbol)
+                    .font(.title3)
+                    .foregroundStyle(group.label == .safe ? Theme.safe : Theme.yourCall)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Theme.Space.s) {
+                        Text(group.title).font(.headline)
+                        Badge(label: group.label)
+                    }
+                    Text(group.intro)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .layoutPriority(1)
+                Spacer(minLength: Theme.Space.s)
+                VStack(alignment: .trailing, spacing: 2) {
+                    if total == 0, let estimate = recs.compactMap(\.estimate).max() {
+                        // Only a command here (like pnpm's store), so show what it could free.
+                        Text("up to \(ByteFormat.string(estimate))").font(.headline).monospacedDigit().fixedSize()
+                    } else {
+                        SizeText(bytes: total, font: .headline)
+                    }
+                    Text("\(recs.count) \(recs.count == 1 ? "item" : "items")").font(.caption).lineLimit(1).fixedSize()
+                        .foregroundStyle(
+                            .secondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
+            }
+            .padding(Theme.Space.l)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() } }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(isExpanded ? "Collapse" : "Expand")
+
+            if isExpanded {
+                Divider()
+                VStack(spacing: 0) {
+                    ForEach(Array(recs.enumerated()), id: \.element.id) { index, rec in
+                        if index > 0 { Divider().padding(.leading, 70) }
+                        RecommendationRow(rec: rec, tint: tint, startOpen: recs.count == 1 && rec.items.count > 1)
+                    }
+                }
+                .padding(.vertical, Theme.Space.xs)
+            }
+        }
     }
 }
 
-struct RecommendationCard: View {
+/// One recommendation: tick it, see its size, open details.
+struct RecommendationRow: View {
     @Environment(AppModel.self) private var model
     let rec: Recommendation
-    @State private var expanded = false
+    let tint: Color?
+    /// Open straight away when the row is alone in its section and holds several files.
+    var startOpen = false
+    @State private var showDetails = false
 
     var body: some View {
         let quit = model.mustQuit(rec)
-        let paths = rec.items.map(\.path)
-        let ticked = paths.filter { model.selectedPaths.contains($0) }.count
+        let paths = model.tickablePaths(rec)
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .center, spacing: Theme.Space.m) {
                 if rec.command == nil {
-                    Toggle(
-                        isOn: Binding(
-                            get: { !paths.isEmpty && ticked == paths.count },
-                            set: { on in
-                                if on {
-                                    model.selectedPaths.formUnion(paths)
-                                } else {
-                                    model.selectedPaths.subtract(paths)
-                                }
-                            }
-                        )
-                    ) { EmptyView() }
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .disabled(quit != nil)
+                    CheckBox(state: model.checkState(paths), tint: tint, disabled: paths.isEmpty) {
+                        model.toggle(paths)
+                    }
                 } else {
-                    Image(systemName: "terminal").foregroundStyle(.secondary)
+                    Spacer().frame(width: 17)
                 }
-                Text(rec.title).font(.headline)
-                LabelPill(label: rec.label)
-                Spacer()
+                AppIconView(bundleID: rec.appBundleID, fallback: rec.group.symbol, size: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Theme.Space.s) {
+                        Text(rec.title).fontWeight(.medium)
+                        if rec.items.count > 1 {
+                            Text("\(rec.items.count) items").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    // Caches all mean the same thing (the section says so), so show where each one lives.
+                    Text(
+                        rec.group == .caches && !showDetails
+                            ? model.shortPath(rec.items.first?.path ?? "") : rec.explanation
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(showDetails ? nil : 1)
+                    .truncationMode(.middle)
+                }
+                .layoutPriority(1)
+                Spacer(minLength: Theme.Space.s)
                 if let estimate = rec.estimate {
                     Text("up to \(ByteFormat.string(estimate))").monospacedDigit().foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize()
                 } else {
-                    Text(ByteFormat.string(rec.size)).font(.headline).monospacedDigit()
+                    SizeText(bytes: rec.size)
                 }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(rec.explanation)
-                Text(rec.consequence).foregroundStyle(.secondary)
-                if let tip = rec.tip {
-                    Label(tip, systemImage: "lightbulb").foregroundStyle(.secondary)
-                }
-                if let quit {
-                    Label("Quit \(quit) first, then come back.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                }
-            }
-            .font(.callout)
-            .padding(.leading, 26)
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                if let command = rec.command {
-                    Button(model.runningCommand == rec.id ? "Running…" : "Run \(command.display)") {
-                        model.runCommand(rec)
-                    }
-                    .disabled(model.runningCommand != nil)
-                    Text("Doesn't go to the Trash.").font(.caption).foregroundStyle(.secondary)
+                if rec.command != nil {
+                    Button(model.runningCommand == rec.id ? "Running…" : "Run") { model.runCommand(rec) }
+                        .disabled(model.runningCommand != nil)
+                        .help("Runs \(rec.command?.display ?? "")")
                 } else if rec.items.count == 1, let only = rec.items.first {
-                    Button("Show in Finder") { model.showInFinder(only.path) }
-                } else if rec.items.count > 1 {
-                    Button(expanded ? "Hide items" : "Show \(rec.items.count) items (\(ticked) ticked)") {
-                        expanded.toggle()
+                    IconButton(title: "Show in Finder", systemImage: "magnifyingglass") {
+                        model.showInFinder(only.path)
                     }
                 }
-            }
-            .buttonStyle(.link)
-            .padding(.leading, 26)
-
-            if expanded {
-                VStack(spacing: 4) {
-                    ForEach(rec.items) { item in ItemRow(item: item, disabled: quit != nil) }
+                IconButton(
+                    title: showDetails ? "Hide details" : "Show details",
+                    systemImage: showDetails ? "chevron.up.circle" : "info.circle"
+                ) {
+                    withAnimation(.snappy(duration: 0.2)) { showDetails.toggle() }
                 }
-                .padding(.leading, 26)
+            }
+
+            if let quit {
+                Callout(text: "Quit \(quit) first, then come back to clear this.")
+                    .padding(.leading, 72)
+            }
+
+            if showDetails {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Label(rec.consequence, systemImage: "arrow.uturn.backward.circle")
+                    if let tip = rec.tip {
+                        Label(tip, systemImage: "lightbulb")
+                    }
+                    if let command = rec.command {
+                        Label("Command: \(command.display)", systemImage: "terminal")
+                            .font(.callout.monospaced())
+                    }
+                    if rec.items.count > 1 {
+                        VStack(spacing: 0) {
+                            ForEach(rec.items) { item in
+                                ItemRow(item: item, tint: tint, disabled: quit != nil)
+                            }
+                        }
+                        .padding(.top, Theme.Space.xs)
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 72)
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.background.secondary))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(rec.label == .yourCall ? Color.orange.opacity(0.35) : .clear)
-        )
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.vertical, 10)
+        .onAppear { if startOpen { showDetails = true } }
     }
 }
 
+/// One file or folder inside a recommendation with several items.
 private struct ItemRow: View {
     @Environment(AppModel.self) private var model
     let item: FileItem
+    let tint: Color?
     let disabled: Bool
 
     var body: some View {
-        HStack {
-            Toggle(
-                isOn: Binding(
-                    get: { model.selectedPaths.contains(item.path) },
-                    set: { on in
-                        if on { model.selectedPaths.insert(item.path) } else { model.selectedPaths.remove(item.path) }
-                    }
-                )
+        let blocked = model.blockReason(item.path)
+        HStack(spacing: Theme.Space.s) {
+            CheckBox(
+                state: model.selectedPaths.contains(item.path) ? .on : .off, tint: tint,
+                disabled: disabled || blocked != nil
             ) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(item.name).lineLimit(1)
-                    Text(model.shortPath(item.folder))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                if model.selectedPaths.contains(item.path) {
+                    model.selectedPaths.remove(item.path)
+                } else {
+                    model.selectedPaths.insert(item.path)
                 }
             }
-            .toggleStyle(.checkbox)
-            .disabled(disabled || model.blockReason(item.path) != nil)
-            Spacer()
-            if let date = item.modified {
-                Text(date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            .help(blocked ?? "")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.name).foregroundStyle(.primary).lineLimit(1)
+                Text(model.shortPath(item.folder)).font(.caption).lineLimit(1).truncationMode(.middle)
             }
-            Text(ByteFormat.string(item.size)).monospacedDigit().frame(width: 80, alignment: .trailing)
-            Button("Show in Finder", systemImage: "magnifyingglass") { model.showInFinder(item.path) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+            Spacer(minLength: Theme.Space.s)
+            if let date = item.modified {
+                Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+            }
+            SizeText(bytes: item.size).foregroundStyle(.primary).frame(width: 74, alignment: .trailing)
+            IconButton(title: "Show in Finder", systemImage: "magnifyingglass") { model.showInFinder(item.path) }
         }
+        .padding(.horizontal, Theme.Space.s)
+        .padding(.vertical, 5)
+        .hoverHighlight()
     }
 }

@@ -18,7 +18,17 @@ final class AppModel {
     var pendingTrash: [FileItem] = []
     var showTrashConfirm = false
     /// A short note shown after an action ("Moved 3 items, 4.2 GB").
-    var notice: String?
+    var notice: Notice? {
+        didSet { scheduleNoticeHide() }
+    }
+    @ObservationIgnored private var noticeHide: Task<Void, Never>?
+    var screen: Screen? = .overview
+    /// The colour theme picked in Settings.
+    var accent: AccentTheme =
+        AccentTheme(rawValue: UserDefaults.standard.string(forKey: AccentTheme.storageKey) ?? "") ?? .standard
+    {
+        didSet { UserDefaults.standard.set(accent.rawValue, forKey: AccentTheme.storageKey) }
+    }
     var history: [CleanupRecord] = []
     private(set) var safety = SafetyGuard()
     var recommendations: [Recommendation] = []
@@ -38,7 +48,17 @@ final class AppModel {
         result = ScanStore.load()
         disk = DiskInfo.current()
         history = historyStore.records
-        showSetup = !hasFullDiskAccess
+        // Show the Full Disk Access help by itself only once. After that it opens from the sidebar.
+        if hasFullDiskAccess && UserDefaults.standard.bool(forKey: "accessWasOff") {
+            // Just reopened after turning it on in System Settings.
+            UserDefaults.standard.set(false, forKey: "accessWasOff")
+            accessTurnedOn()
+        }
+        if !hasFullDiskAccess { UserDefaults.standard.set(true, forKey: "accessWasOff") }
+        if !hasFullDiskAccess && !UserDefaults.standard.bool(forKey: "setupShown") {
+            showSetup = true
+            UserDefaults.standard.set(true, forKey: "setupShown")
+        }
         refreshSafety()
         refreshRecommendations()
     }
@@ -115,21 +135,23 @@ final class AppModel {
 
         var text =
             movedCount > 0
-            ? "Moved \(movedCount) \(movedCount == 1 ? "item" : "items") (\(ByteFormat.string(movedSize))) to the Trash. Empty the Trash in Finder to free the space."
+            ? "Moved \(movedCount) \(movedCount == 1 ? "item" : "items") (\(ByteFormat.string(movedSize))) to the Trash. To free the space, empty the Trash in Finder."
             : ""
         if !problems.isEmpty {
             text += (text.isEmpty ? "" : "\n") + "Skipped: " + problems.joined(separator: "; ")
         }
-        notice = text
+        notice = Notice(text, problems.isEmpty ? .success : .warning)
     }
 
     func putBack(_ item: TrashedItem, from record: CleanupRecord) {
         let service = TrashService(safety: safety, history: historyStore)
         do {
             try service.putBack(item, recordID: record.id)
-            notice = "Put back \((item.originalPath as NSString).lastPathComponent). Scan again to see it in the lists."
+            notice = Notice(
+                "Put \((item.originalPath as NSString).lastPathComponent) back where it was. Scan again to see it in the lists.",
+                .success)
         } catch {
-            notice = "Couldn't put it back: \(error.localizedDescription)"
+            notice = Notice("Couldn't put it back. \(error.localizedDescription)", .warning)
         }
         history = historyStore.records
         disk = DiskInfo.current()
@@ -196,11 +218,11 @@ final class AppModel {
 
     private func commandFinished(_ command: CleanCommand, _ status: Int32, _ output: String) {
         runningCommand = nil
-        let lastLines = output.split(separator: "\n").suffix(6).joined(separator: "\n")
+        let lastLines = output.split(separator: "\n").suffix(4).joined(separator: "\n")
         notice =
             status == 0
-            ? "\(command.display) finished. Scan again to see the new sizes.\n\(lastLines)"
-            : "\(command.display) didn't work (code \(status)).\n\(lastLines)"
+            ? Notice("\(command.display) is done. Scan again to see the new sizes.\n\(lastLines)", .success)
+            : Notice("\(command.display) didn't work (error \(status)).\n\(lastLines)", .warning)
         disk = DiskInfo.current()
     }
 
@@ -215,11 +237,41 @@ final class AppModel {
     }
 
     func refreshAccess() {
+        let wasOn = hasFullDiskAccess
         hasFullDiskAccess = FullDiskAccess.isGranted()
+        if hasFullDiskAccess && !wasOn { accessTurnedOn() }
+        UserDefaults.standard.set(!hasFullDiskAccess, forKey: "accessWasOff")
+    }
+
+    /// A short note that goes away by itself, instead of the setup window.
+    private func accessTurnedOn() {
+        showSetup = false
+        notice = Notice("Full Disk Access is on. Scan again to include every folder.", .success, hideAfter: 3)
+        scheduleNoticeHide()  // didSet doesn't run while the model is starting up
+    }
+
+    /// Success notes hide by themselves; warnings stay until closed.
+    private func scheduleNoticeHide() {
+        noticeHide?.cancel()
+        guard let notice, let seconds = notice.hideAfter else { return }
+        noticeHide = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, self?.notice == notice else { return }
+            self?.notice = nil
+        }
     }
 
     func showInFinder(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    /// macOS applies a new Full Disk Access setting only after the app restarts.
+    func reopen() {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
     }
 
     func openFullDiskAccessSettings() {
@@ -247,5 +299,19 @@ final class AppModel {
 extension FolderNode {
     var asItem: FileItem {
         FileItem(path: path, size: size, modified: modified, isDirectory: isDirectory)
+    }
+}
+
+/// A message shown at the top of the window after an action.
+struct Notice: Equatable {
+    let text: String
+    let kind: NoticeKind
+    /// Seconds before it hides by itself; nil stays until closed.
+    let hideAfter: Double?
+
+    init(_ text: String, _ kind: NoticeKind = .info, hideAfter: Double? = nil) {
+        self.text = text
+        self.kind = kind
+        self.hideAfter = hideAfter ?? (kind == .success ? 6 : nil)
     }
 }

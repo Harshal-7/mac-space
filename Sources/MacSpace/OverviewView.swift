@@ -2,7 +2,7 @@ import Charts
 import MacSpaceCore
 import SwiftUI
 
-/// One slice of the ring: a kept child folder/file, or "Smaller items".
+/// One slice of the ring: a kept child folder or file, or "Smaller items".
 struct Slice: Identifiable {
     let id: String
     let name: String
@@ -11,30 +11,39 @@ struct Slice: Identifiable {
     let node: FolderNode?
 }
 
-let slicePalette: [Color] = [.teal, .blue, .indigo, .purple, .pink, .orange, .yellow, .green]
-
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
-    @State private var currentPath = ""  // "" is the made-up top (Home + Applications)
+    @Environment(\.ringPalette) private var palette
+    @State private var currentPath = ""  // "" is the top: Home + Applications
     @State private var hovered: String?
 
     var body: some View {
         if let result = model.result {
             let node = result.root.find(path: currentPath) ?? result.root
-            VStack(alignment: .leading, spacing: 16) {
-                DiskBar()
-                Breadcrumb(root: result.root, current: node) { currentPath = $0 }
-                HStack(alignment: .top, spacing: 24) {
-                    RingChart(node: node, slices: slices(for: node), hovered: $hovered) { slice in
-                        open(slice.node)
+            let slices = slices(for: node)
+            Page {
+                PageIntro(text: Screen.overview.intro)
+                DiskCard()
+                Card {
+                    HStack(spacing: Theme.Space.s) {
+                        if node !== result.root {
+                            IconButton(title: "Back", systemImage: "chevron.left") {
+                                goUp(from: node, root: result.root)
+                            }
+                        }
+                        Breadcrumb(root: result.root, current: node) { currentPath = $0 }
+                        Spacer(minLength: Theme.Space.s)
+                        SizeText(bytes: node.size, font: .title3.weight(.semibold))
                     }
-                    .frame(width: 300, height: 300)
-                    FolderList(node: node, slices: slices(for: node), hovered: $hovered) { child in
-                        open(child)
+                    // Always side by side: switching layouts mid-resize made the sidebar animation jump.
+                    HStack(alignment: .top, spacing: Theme.Space.xl) {
+                        RingChart(node: node, slices: slices, hovered: $hovered) { open($0.node) }
+                            .frame(width: 220, height: 220)
+                        FolderList(node: node, slices: slices, hovered: $hovered) { open($0) }
+                            .frame(minWidth: 300)
                     }
                 }
             }
-            .padding(20)
             .onChange(of: result.date) { currentPath = "" }
         }
     }
@@ -45,16 +54,21 @@ struct OverviewView: View {
         currentPath = node.path
     }
 
+    private func goUp(from node: FolderNode, root: FolderNode) {
+        // Home and Applications sit right under the top, so going up from them goes to the top.
+        let parent = (node.path as NSString).deletingLastPathComponent
+        currentPath = root.find(path: parent) == nil ? "" : parent
+    }
+
     private func slices(for node: FolderNode) -> [Slice] {
-        let top = node.children.prefix(slicePalette.count)
+        let top = node.children.prefix(palette.count)
         var slices = top.enumerated().map { index, child in
             Slice(
-                id: child.path, name: model.displayName(child), size: child.size,
-                color: slicePalette[index], node: child)
+                id: child.path, name: model.displayName(child), size: child.size, color: palette[index], node: child)
         }
-        let rest = node.children.dropFirst(slicePalette.count).reduce(node.otherSize) { $0 + $1.size }
+        let rest = node.children.dropFirst(palette.count).reduce(node.otherSize) { $0 + $1.size }
         if rest > 0 {
-            slices.append(Slice(id: "other", name: "Smaller items", size: rest, color: .gray.opacity(0.45), node: nil))
+            slices.append(Slice(id: "other", name: "Smaller items", size: rest, color: Theme.neutral, node: nil))
         }
         return slices
     }
@@ -62,68 +76,68 @@ struct OverviewView: View {
 
 extension AppModel {
     func displayName(_ node: FolderNode) -> String {
-        if node.path.isEmpty { return "Home + Applications" }
+        if node.path.isEmpty { return "Your Mac" }
         if node.path == home { return "Home" }
         return node.name
     }
 }
 
-// MARK: - Disk bar
+// MARK: - Disk
 
-struct DiskBar: View {
+struct DiskCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
         if let disk = model.disk, disk.total > 0 {
             let trash = min(model.trashSize, disk.used)
-            VStack(alignment: .leading, spacing: 8) {
+            Card {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                    Text("\(ByteFormat.string(disk.free)) free")
+                        .font(.system(.title, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                    Text("of \(ByteFormat.string(disk.total))").foregroundStyle(.secondary)
+                    Spacer(minLength: Theme.Space.s)
+                    if model.safeTotal > 0 {
+                        Button("Free up \(ByteFormat.string(model.safeTotal)) safely") {
+                            model.screen = .recommendations
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
                 GeometryReader { geo in
                     let width = geo.size.width
-                    HStack(spacing: 0) {
-                        Rectangle().fill(.teal)
+                    HStack(spacing: 2) {
+                        Rectangle().fill(accent)
                             .frame(width: width * CGFloat(disk.used - trash) / CGFloat(disk.total))
-                        Rectangle().fill(.orange)
-                            .frame(width: width * CGFloat(trash) / CGFloat(disk.total))
-                        Rectangle().fill(.quaternary)
+                        if trash > 0 {
+                            Rectangle().fill(Theme.danger)
+                                .frame(width: max(3, width * CGFloat(trash) / CGFloat(disk.total)))
+                        }
+                        Rectangle().fill(Color.primary.opacity(0.08))
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bar))
                 }
-                .frame(height: 14)
-                HStack(spacing: 16) {
-                    LegendDot(color: .teal, text: "Used \(ByteFormat.string(disk.used - trash))")
+                .frame(height: 12)
+                HStack(spacing: Theme.Space.l) {
+                    LegendItem(color: accent, text: "Used \(ByteFormat.string(disk.used - trash))")
                     if trash > 0 {
-                        LegendDot(color: .orange, text: "In Trash \(ByteFormat.string(trash))")
-                            .help("Space comes back only after you empty the Trash in Finder.")
+                        LegendItem(color: Theme.danger, text: "In the Trash \(ByteFormat.string(trash))")
+                            .help("This space comes back once you empty the Trash in Finder.")
                     }
-                    LegendDot(color: .gray.opacity(0.4), text: "Free \(ByteFormat.string(disk.free))")
-                    if model.safeTotal > 0 {
-                        LegendDot(color: .green, text: "Safe to clear \(ByteFormat.string(model.safeTotal))")
-                            .help("See Recommendations.")
-                    }
-                    Spacer()
-                    Text("of \(ByteFormat.string(disk.total))").foregroundStyle(.secondary)
+                    LegendItem(color: Color.primary.opacity(0.15), text: "Free \(ByteFormat.string(disk.free))")
                 }
                 .font(.callout)
                 if let scanned = model.result?.root.size, disk.used > scanned {
-                    Text(
-                        "Your folders and apps: \(ByteFormat.string(scanned)). The other \(ByteFormat.string(disk.used - scanned)) is macOS itself, system data and backups macOS manages. Mac Space leaves those alone."
+                    Label(
+                        "Your folders and apps use \(ByteFormat.string(scanned)). The other \(ByteFormat.string(disk.used - scanned)) is macOS itself and system data it manages; Mac Space leaves that alone.",
+                        systemImage: "info.circle"
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-    }
-}
-
-struct LegendDot: View {
-    let color: Color
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 9, height: 9)
-            Text(text).monospacedDigit()
         }
     }
 }
@@ -140,17 +154,14 @@ struct Breadcrumb: View {
         HStack(spacing: 4) {
             ForEach(Array(chain().enumerated()), id: \.element.path) { index, node in
                 if index > 0 {
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                 }
                 Button(model.displayName(node)) { go(node.path) }
-                    .buttonStyle(.borderless)
-                    .fontWeight(node === current ? .semibold : .regular)
+                    .buttonStyle(.plain)
+                    .font(node === current ? .headline : .body)
                     .foregroundStyle(node === current ? .primary : .secondary)
+                    .lineLimit(1)
             }
-            Spacer()
-            Text(ByteFormat.string(current.size))
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
         }
     }
 
@@ -177,19 +188,15 @@ struct RingChart: View {
     @Binding var hovered: String?
     let open: (Slice) -> Void
 
-    private let innerRatio: CGFloat = 0.58
+    private let innerRatio: CGFloat = 0.6
 
     var body: some View {
         let focus = slices.first { $0.id == hovered }
         Chart(slices) { slice in
-            SectorMark(
-                angle: .value("Size", Double(slice.size)),
-                innerRadius: .ratio(innerRatio),
-                angularInset: 1.2
-            )
-            .cornerRadius(3)
-            .foregroundStyle(slice.color)
-            .opacity(hovered == nil || hovered == slice.id ? 1 : 0.35)
+            SectorMark(angle: .value("Size", Double(slice.size)), innerRadius: .ratio(innerRatio), angularInset: 1.2)
+                .cornerRadius(3)
+                .foregroundStyle(slice.color)
+                .opacity(hovered == nil || hovered == slice.id ? 1 : 0.3)
         }
         .chartLegend(.hidden)
         .overlay {
@@ -198,18 +205,16 @@ struct RingChart: View {
                     .font(.headline)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                Text(ByteFormat.string(focus?.size ?? node.size))
-                    .font(.title3.weight(.semibold))
-                    .monospacedDigit()
+                SizeText(bytes: focus?.size ?? node.size, font: .system(.title2, design: .rounded).weight(.semibold))
                 if let focus, focus.node?.isDirectory == true, focus.node?.children.isEmpty == false {
                     Text("Click to open").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 150)
+            .frame(width: 130)
             .allowsHitTesting(false)
         }
         .overlay {
-            // Our own hit test, so hovering highlights and a click opens the slice under the pointer.
+            // Our own hit test: hovering highlights a slice and a click opens it.
             GeometryReader { geo in
                 Color.clear
                     .contentShape(Rectangle())
@@ -224,6 +229,7 @@ struct RingChart: View {
                     }
             }
         }
+        .accessibilityLabel("Chart of the biggest items in \(model.displayName(node))")
     }
 
     /// Slices start at 12 o'clock and go clockwise.
@@ -237,8 +243,8 @@ struct RingChart: View {
         if angle < 0 { angle += 2 * .pi }
         let total = slices.reduce(Int64(0)) { $0 + $1.size }
         guard total > 0 else { return nil }
-        var running: Double = 0
         let target = Double(angle) / (2 * .pi) * Double(total)
+        var running: Double = 0
         for slice in slices {
             running += Double(slice.size)
             if target <= running { return slice }
@@ -250,7 +256,6 @@ struct RingChart: View {
 // MARK: - List beside the chart
 
 struct FolderList: View {
-    @Environment(AppModel.self) private var model
     let node: FolderNode
     let slices: [Slice]
     @Binding var hovered: String?
@@ -258,7 +263,7 @@ struct FolderList: View {
 
     var body: some View {
         let colors = Dictionary(uniqueKeysWithValues: slices.map { ($0.id, $0.color) })
-        List {
+        LazyVStack(spacing: 2) {
             ForEach(node.children) { child in
                 FolderRow(
                     node: child, parentSize: node.size, color: colors[child.path],
@@ -267,17 +272,19 @@ struct FolderList: View {
                 .onHover { inside in hovered = inside ? child.path : (hovered == child.path ? nil : hovered) }
             }
             if node.otherSize > 0 {
-                HStack {
-                    Circle().fill(.gray.opacity(0.45)).frame(width: 9, height: 9)
-                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+                HStack(spacing: Theme.Space.s) {
+                    Circle().fill(Theme.neutral).frame(width: 8, height: 8)
+                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).frame(width: 20)
                     Text("Smaller items").foregroundStyle(.secondary)
                     Spacer()
-                    Text(ByteFormat.string(node.otherSize)).monospacedDigit().foregroundStyle(.secondary)
+                    SizeText(bytes: node.otherSize).foregroundStyle(.secondary)
+                    Spacer().frame(width: 52)
                 }
+                .padding(.horizontal, Theme.Space.s)
+                .padding(.vertical, 6)
                 .help("Files and folders under 20 MB each, added together.")
             }
         }
-        .listStyle(.inset(alternatesRowBackgrounds: true))
     }
 }
 
@@ -292,41 +299,40 @@ struct FolderRow: View {
     var body: some View {
         let canOpen = node.isDirectory && !node.children.isEmpty
         let blocked = model.blockReason(node.path)
-        HStack(spacing: 8) {
-            Circle().fill(color ?? .clear).frame(width: 9, height: 9)
+        HStack(spacing: Theme.Space.s) {
+            Circle().fill(color ?? .clear).frame(width: 8, height: 8)
             Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
-            Button(action: open) {
-                Text(model.displayName(node))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                .foregroundStyle(node.isDirectory ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 20)
+            Text(model.displayName(node))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            if canOpen {
+                Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
-            .disabled(!canOpen)
-            .help(canOpen ? "Open \(model.shortPath(node.path))" : model.shortPath(node.path))
-
-            ProgressView(value: Double(node.size), total: Double(max(parentSize, 1)))
-                .frame(width: 70)
-                .tint(color ?? .gray)
-            Text(ByteFormat.string(node.size))
-                .monospacedDigit()
-                .frame(width: 76, alignment: .trailing)
-
-            Button("Show in Finder", systemImage: "magnifyingglass") { model.showInFinder(node.path) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Show in Finder")
-            Button("Move to Trash", systemImage: blocked == nil ? "trash" : "lock") {
-                model.askToTrash([node.asItem])
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .disabled(blocked != nil)
-            .help(blocked ?? "Move to Trash")
-            .opacity(isHovered || blocked == nil ? 1 : 0.6)
+            Spacer(minLength: Theme.Space.s)
+            UsageBar(fraction: Double(node.size) / Double(max(parentSize, 1)), color: color ?? Theme.neutral)
+                .frame(width: 56)
+            SizeText(bytes: node.size).frame(width: 74, alignment: .trailing)
+            IconButton(title: "Show in Finder", systemImage: "magnifyingglass") { model.showInFinder(node.path) }
+            IconButton(
+                title: blocked ?? "Move to Trash", systemImage: blocked == nil ? "trash" : "lock.fill",
+                disabled: blocked != nil
+            ) { model.askToTrash([node.asItem]) }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, Theme.Space.s)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.control).fill(isHovered ? Theme.rowHover : .clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { if canOpen { open() } }
+        .help(canOpen ? "Open \(model.shortPath(node.path))" : model.shortPath(node.path))
+        .contextMenu {
+            if canOpen { Button("Open") { open() } }
+            Button("Show in Finder") { model.showInFinder(node.path) }
+            Button("Move to Trash") { model.askToTrash([node.asItem]) }.disabled(blocked != nil)
+        }
     }
 }
