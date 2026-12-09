@@ -109,6 +109,10 @@ import Testing
                 root: FolderNode(path: "", name: "", isDirectory: true, size: 0), bigFiles: [],
                 specialFolders: [], skipped: [], date: Date(), duration: 0),
             installedBundleIDs: ["com.google.Chrome"])
+        #expect(engine.cacheName("ru.keepcoder.Telegram") == "Telegram")
+        #expect(engine.cacheName("zen") == "Zen")
+        #expect(engine.cacheName("com.mongodb.compass.ShipIt") == "Compass updater")
+        #expect(engine.cacheName("com.spotify.client") == "Spotify")
         #expect(engine.looksLikeBundleID("com.gone.app"))
         #expect(!engine.looksLikeBundleID("Google"))
         #expect(!engine.looksLikeBundleID("com.apple.Safari"))

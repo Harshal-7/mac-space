@@ -64,7 +64,7 @@ public enum PutBackError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notInTrash: return "It is no longer in the Trash (the Trash may have been emptied)."
+        case .notInTrash: return "It's no longer in the Trash. The Trash may have been emptied."
         case .somethingIsThere: return "Something with the same name is already in that place."
         }
     }

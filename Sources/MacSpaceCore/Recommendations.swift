@@ -42,6 +42,8 @@ public struct Recommendation: Identifiable, Sendable {
     public var quitFirst: [String] = []
     /// For command cards: the most it can free (the clean-up decides the real amount).
     public var estimate: Int64?
+    /// The app this belongs to, for showing its icon.
+    public var appBundleID: String?
 
     public var size: Int64 { items.reduce(0) { $0 + $1.size } }
 }
@@ -81,6 +83,11 @@ public struct RecommendationEngine {
         all += videos()
         all += leftovers()
         return all.filter { $0.size >= minimumSize || ($0.estimate ?? 0) >= minimumSize }
+            .map { rec in
+                var rec = rec
+                if rec.appBundleID == nil { rec.appBundleID = rec.quitFirst.first }
+                return rec
+            }
             .sorted { ($0.group.order, -$0.size) < ($1.group.order, -$1.size) }
     }
 
@@ -106,13 +113,15 @@ public struct RecommendationEngine {
         for node in children(of: cacheRoot)
         where !node.name.hasPrefix("com.apple.") && !Self.appleCaches.contains(node.name) {
             let name = cacheName(node.name)
-            result.append(
+            var rec =
                 Recommendation(
                     id: node.path, title: "\(name) cache",
-                    explanation: "Temporary copies \(name) keeps to load faster.",
-                    consequence: "Comes back by itself as you use the app. Nothing of yours is lost.",
+                    explanation: "Temporary files \(name) keeps so it loads faster.",
+                    consequence: "\(name) rebuilds what it needs as you use it. Nothing of yours is lost.",
                     label: .safe, group: .caches, items: [item(node)],
-                    tip: "Works best with \(name) closed."))
+                    tip: "Best done while \(name) is closed.")
+            rec.appBundleID = cacheBundleID(node.name)
+            result.append(rec)
         }
         // Package manager caches outside ~/Library.
         let toolCaches: [(String, String)] = [
@@ -123,9 +132,9 @@ public struct RecommendationEngine {
             guard let node = scan.root.find(path: path) else { continue }
             result.append(
                 Recommendation(
-                    id: path, title: "\(name) download cache",
-                    explanation: "Copies of packages \(name) downloaded before.",
-                    consequence: "Packages download again the next time a project needs them.",
+                    id: path, title: "\(name) package cache",
+                    explanation: "Packages \(name) downloaded before, kept so installs are faster.",
+                    consequence: "\(name) downloads them again when a project needs them.",
                     label: .safe, group: .caches, items: [item(node)]))
         }
         return result
@@ -144,14 +153,25 @@ public struct RecommendationEngine {
     /// "com.brave.Browser" → "Brave Browser", "com.mongodb.compass.ShipIt" → "MongoDB Compass updater".
     func cacheName(_ folder: String) -> String {
         if let known = Self.knownCaches[folder] { return known }
-        var id = folder.lowercased()
-        var suffix = ""
-        if id.hasSuffix(".shipit") {
-            id = String(id.dropLast(".shipit".count))
-            suffix = " updater"
-        }
-        if let app = appNames[id] { return app + suffix }
-        return folder
+        let isUpdater = folder.lowercased().hasSuffix(".shipit")
+        let base = isUpdater ? String(folder.dropLast(".ShipIt".count)) : folder
+        let suffix = isUpdater ? " updater" : ""
+        if let app = appNames[base.lowercased()] { return app + suffix }
+        // Unknown ids like "ru.keepcoder.Telegram" or "zen": show the last part, capitalised.
+        let last = base.split(separator: ".").last.map(String.init) ?? base
+        return last.prefix(1).uppercased() + last.dropFirst() + suffix
+    }
+
+    /// Cache folders whose name isn't the app's bundle id.
+    static let cacheApps: [String: String] = [
+        "Google": "com.google.Chrome", "BraveSoftware": "com.brave.Browser", "Firefox": "org.mozilla.firefox",
+        "Steam": "com.valvesoftware.steam", "zen": "app.zen-browser.zen",
+    ]
+
+    func cacheBundleID(_ folder: String) -> String? {
+        if let known = Self.cacheApps[folder] { return known }
+        guard folder.split(separator: ".").count >= 3 else { return nil }
+        return folder.hasSuffix(".ShipIt") ? String(folder.dropLast(".ShipIt".count)) : folder
     }
 
     static let buildFolderNames: Set<String> = [".next", ".turbo", ".nuxt", ".svelte-kit", ".parcel-cache"]
@@ -165,8 +185,9 @@ public struct RecommendationEngine {
             result.append(
                 Recommendation(
                     id: "build-folders", title: "Build folders in code projects",
-                    explanation: "Folders like .next and .turbo that the dev server and build make.",
-                    consequence: "Rebuilt the next time you run the project (the first start is a bit slower).",
+                    explanation: "Folders like .next and .turbo that your dev server and builds create.",
+                    consequence:
+                        "They're rebuilt the next time you run the project. The first start is a little slower.",
                     label: .safe, group: .developer, items: builds))
         }
 
@@ -182,9 +203,10 @@ public struct RecommendationEngine {
             result.append(
                 Recommendation(
                     id: "old-node-modules",
-                    title: "node_modules in projects untouched for \(nodeModulesAgeDays)+ days",
-                    explanation: "Installed packages for code projects you haven't changed in a while.",
-                    consequence: "Run npm install (or pnpm / yarn / bun install) to bring them back.",
+                    title: "Packages in projects you haven't touched for \(nodeModulesAgeDays) days",
+                    explanation:
+                        "The node_modules folders of code projects you haven't changed in \(nodeModulesAgeDays) days.",
+                    consequence: "Run npm install (or pnpm, yarn or bun install) in a project to get them back.",
                     label: .safe, group: .developer, items: oldModules))
         }
 
@@ -195,17 +217,17 @@ public struct RecommendationEngine {
             result.append(
                 Recommendation(
                     id: node.path, title: node.name == "DerivedData" ? "Xcode build files" : "Simulator caches",
-                    explanation: "Leftovers from building apps with Xcode.",
-                    consequence: "Xcode makes them again on the next build.",
+                    explanation: "Leftovers from building apps in Xcode.",
+                    consequence: "Xcode creates them again on the next build.",
                     label: .safe, group: .developer, items: [item(node)]))
         }
 
         if let store = scan.root.find(path: home + "/Library/pnpm/store"), hasTool("pnpm") {
             var prune = Recommendation(
-                id: "pnpm-prune", title: "Packages no project uses (pnpm store)",
-                explanation: "pnpm keeps one shared copy of every package. Some are no longer used by any project.",
+                id: "pnpm-prune", title: "Unused packages in the pnpm store",
+                explanation: "pnpm keeps one shared copy of every package. Some aren't used by any project anymore.",
                 consequence:
-                    "Runs pnpm's own clean-up. This does not go to the Trash. Size shown is the whole store; the clean-up removes only unused packages.",
+                    "Runs pnpm's own clean-up command. It doesn't use the Trash, but it only removes packages no project uses. The size shown is the whole store; the real saving is usually smaller.",
                 label: .safe, group: .developer, items: [])
             prune.command = CleanCommand(display: "pnpm store prune", shellLine: "pnpm store prune")
             prune.estimate = store.size
@@ -223,20 +245,20 @@ public struct RecommendationEngine {
         if let node = scan.root.find(path: support + "/Google/Chrome/OptGuideOnDeviceModel") {
             var rec = Recommendation(
                 id: node.path, title: "Chrome's built-in AI model",
-                explanation: "An AI model Chrome downloads for on-device features like writing help.",
+                explanation: "A model Chrome downloads for on-device AI features, like help with writing.",
                 consequence: "Chrome downloads it again unless you turn the feature off.",
                 label: .yourCall, group: .appData, items: [item(node)])
-            rec.tip = "To stop it coming back: Chrome → Settings → System → turn off \"On-device AI\"."
+            rec.tip = "To stop it coming back, open Chrome → Settings → System and turn off On-device AI."
             rec.quitFirst = ["com.google.Chrome"]
             result.append(rec)
         }
         if let node = scan.root.find(path: support + "/Claude/vm_bundles") {
             var rec = Recommendation(
                 id: node.path, title: "Claude's Cowork virtual machine",
-                explanation: "The small computer Claude Desktop runs Cowork tasks in.",
-                consequence: "Downloads again (several GB) the next time you use Cowork.",
+                explanation: "The small virtual computer Claude Desktop uses for Cowork tasks.",
+                consequence: "It downloads again (several GB) the next time you use Cowork.",
                 label: .yourCall, group: .appData, items: [item(node)])
-            rec.tip = "Keep it if you use Cowork. Quit Claude first."
+            rec.tip = "Keep it if you use Cowork."
             rec.quitFirst = ["com.anthropic.claudefordesktop"]
             result.append(rec)
         }
@@ -247,10 +269,10 @@ public struct RecommendationEngine {
             if !media.isEmpty {
                 var rec = Recommendation(
                     id: container.path + "#media", title: "Telegram downloaded media",
-                    explanation: "Photos, videos and files Telegram saved on this Mac from your chats.",
-                    consequence: "They stay in your chats online and download again if you open them.",
+                    explanation: "Photos, videos and files from your chats that Telegram saved on this Mac.",
+                    consequence: "They stay in your chats and download again when you open them.",
                     label: .yourCall, group: .appData, items: media.map(item))
-                rec.tip = "Easiest inside Telegram: Settings → Data and Storage → Storage Usage → Clear."
+                rec.tip = "You can also clear this inside Telegram: Settings → Data and Storage → Storage Usage."
                 rec.quitFirst = ["ru.keepcoder.Telegram"]
                 result.append(rec)
             }
@@ -258,10 +280,10 @@ public struct RecommendationEngine {
         if let media = scan.root.find(path: groups + "/group.net.whatsapp.WhatsApp.shared/Message/Media") {
             var rec = Recommendation(
                 id: media.path, title: "WhatsApp media",
-                explanation: "Photos, videos and voice notes from your WhatsApp chats saved on this Mac.",
-                consequence: "Media not backed up elsewhere is gone from this Mac.",
+                explanation: "Photos, videos and voice notes from your WhatsApp chats, saved on this Mac.",
+                consequence: "Media that isn't saved anywhere else will be gone from this Mac.",
                 label: .yourCall, group: .appData, items: [item(media)])
-            rec.tip = "Safer inside WhatsApp: Settings → Storage, then pick chats to clear."
+            rec.tip = "Safer to clear inside WhatsApp: Settings → Storage, then choose which chats to clear."
             rec.quitFirst = ["net.whatsapp.WhatsApp"]
             result.append(rec)
         }
@@ -275,9 +297,9 @@ public struct RecommendationEngine {
             var rec = Recommendation(
                 id: path, title: title,
                 explanation: "Your containers, images and volumes.",
-                consequence: "All containers, images and their data are lost.",
+                consequence: "All containers, images and their data are deleted.",
                 label: .yourCall, group: .appData, items: [item(node)])
-            rec.tip = "Delete if you don't use Docker. Quit it first."
+            rec.tip = "Only clear this if you no longer use Docker."
             rec.quitFirst = [bundle]
             result.append(rec)
         }
@@ -293,7 +315,7 @@ public struct RecommendationEngine {
         return [
             Recommendation(
                 id: "old-downloads", title: "Downloads older than \(downloadsAgeDays) days",
-                explanation: "Big things in your Downloads folder you haven't touched in a while.",
+                explanation: "Big files in your Downloads folder that haven't changed in \(downloadsAgeDays) days.",
                 consequence: "These are your files. Check each one before you tick it.",
                 label: .yourCall, group: .downloads, items: old.map(item))
         ]
@@ -313,8 +335,8 @@ public struct RecommendationEngine {
         return [
             Recommendation(
                 id: "big-videos", title: "Videos over \(ByteFormat.string(videoMinimum))",
-                explanation: "Movies and recordings stored on this Mac.",
-                consequence: "These are your files. Move ones you want to keep to an external drive first.",
+                explanation: "Movies and screen recordings stored on this Mac.",
+                consequence: "These are your files. Move the ones you want to keep to an external drive first.",
                 label: .yourCall, group: .media, items: big)
         ]
     }
@@ -333,9 +355,9 @@ public struct RecommendationEngine {
         guard !items.isEmpty else { return [] }
         return [
             Recommendation(
-                id: "leftovers", title: "Data from apps that are no longer installed",
+                id: "leftovers", title: "Data from apps you've deleted",
                 explanation:
-                    "Settings and files left behind by apps you removed. Names are the app's id, like com.company.app.",
+                    "Settings and files left behind by apps that are no longer installed. They're named by the app's ID, like com.company.app.",
                 consequence: "If you install the app again, it starts fresh.",
                 label: .yourCall, group: .leftovers, items: items.sorted { $0.size > $1.size })
         ]

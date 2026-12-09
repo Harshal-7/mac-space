@@ -3,7 +3,7 @@ import Foundation
 /// Sizes in the same style Finder uses ("1.2 GB", "340 MB").
 public enum ByteFormat {
     public static func string(_ bytes: Int64) -> String {
-        if bytes <= 0 { return "Zero KB" }
+        if bytes <= 0 { return "0 KB" }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
