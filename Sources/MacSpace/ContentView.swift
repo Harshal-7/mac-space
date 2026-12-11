@@ -53,17 +53,12 @@ struct ContentView: View {
         @Bindable var model = model
         let screen = model.screen ?? .overview
         NavigationSplitView {
-            List(Screen.allCases, selection: $selection) { item in
-                Label(item.title, systemImage: item.icon)
-                    .badge(badge(for: item))
-                    .tag(item)
-            }
-            .navigationSplitViewColumnWidth(240)
-            .environment(\.sidebarRowSize, .large)
-            .safeAreaInset(edge: .bottom) { SidebarFooter() }
-            // No show/hide button: with five screens the sidebar always fits, and macOS's slide
-            // animation pushed the page off the right edge before snapping back.
-            .toolbar(removing: .sidebarToggle)
+            Sidebar(selection: $selection, badge: badge(for:))
+                .navigationSplitViewColumnWidth(240)
+                .safeAreaInset(edge: .bottom) { SidebarFooter() }
+                // No show/hide button: with five screens the sidebar always fits, and macOS's slide
+                // animation pushed the page off the right edge before snapping back.
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
                 if let notice = model.notice {
@@ -92,6 +87,7 @@ struct ContentView: View {
             }
             .animation(.snappy(duration: 0.25), value: model.notice)
             .navigationTitle(screen.title)
+            .navigationSubtitle(subtitle(for: screen))
             .toolbarBackground(.hidden, for: .windowToolbar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -116,9 +112,106 @@ struct ContentView: View {
         .sheet(isPresented: $model.showTrashConfirm) { TrashConfirmView().themed(model) }
     }
 
-    private func badge(for screen: Screen) -> Text? {
+    private func badge(for screen: Screen) -> String? {
         guard screen == .recommendations, model.safeTotal > 0 else { return nil }
-        return Text(ByteFormat.string(model.safeTotal))
+        return ByteFormat.string(model.safeTotal)
+    }
+
+    /// The small grey line under the window title, like "1 running" in other Mac apps.
+    private func subtitle(for screen: Screen) -> String {
+        switch screen {
+        case .overview:
+            guard let disk = model.disk, disk.total > 0 else { return "" }
+            return "\(ByteFormat.string(disk.free)) free"
+        case .recommendations:
+            return model.safeTotal > 0 ? "\(ByteFormat.string(model.safeTotal)) safe to clear" : ""
+        case .bigFiles, .memory, .history:
+            return ""
+        }
+    }
+}
+
+/// The sidebar: grouped screens with a soft grey highlight on the open one.
+/// Drawn by hand (not a List) so the highlight, sizes and spacing are ours, not the system blue.
+struct Sidebar: View {
+    @Binding var selection: Screen?
+    let badge: (Screen) -> String?
+    @Environment(\.appAccent) private var accent
+
+    private let groups: [(String, [Screen])] = [
+        ("Disk", [.overview, .recommendations, .bigFiles]),
+        ("Mac", [.memory]),
+        ("Activity", [.history]),
+    ]
+
+    var body: some View {
+        // Five screens always fit (the window is at least 620 tall), so no scroll view: it added a big gap on top.
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(groups, id: \.0) { name, screens in
+                Text(name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, Theme.Space.s)
+                    .padding(.top, name == groups.first?.0 ? Theme.Space.xs : Theme.Space.l)
+                    .padding(.bottom, Theme.Space.xs)
+                ForEach(screens) { item in
+                    SidebarRow(
+                        screen: item, selected: selection == item, badge: badge(item), accent: accent
+                    ) { selection = item }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.top, Theme.Space.xs)
+    }
+}
+
+struct SidebarRow: View {
+    let screen: Screen
+    let selected: Bool
+    let badge: String?
+    let accent: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: screen.icon)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 22)
+                Text(screen.title)
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, Theme.Space.s)
+            .frame(height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Color.primary.opacity(selected ? 0.1 : (hovering ? 0.05 : 0)))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .keyboardShortcut(
+            KeyEquivalent(Character("\((Screen.allCases.firstIndex(of: screen) ?? 0) + 1)")), modifiers: .command
+        )
+        .help("\(screen.title) (⌘\((Screen.allCases.firstIndex(of: screen) ?? 0) + 1))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -153,7 +246,9 @@ struct SidebarFooter: View {
                 .help("Without it, macOS hides some folders and sizes come out too small.")
             }
         }
-        .padding(Theme.Space.m)
+        // Lines up with the sidebar rows' icons (12 outside + 8 inside).
+        .padding(.horizontal, Theme.Space.m + Theme.Space.s)
+        .padding(.vertical, Theme.Space.m)
     }
 }
 

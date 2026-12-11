@@ -69,22 +69,9 @@ struct RecommendationsView: View {
             } else {
                 Page {
                     PageIntro(text: Screen.recommendations.intro)
-                    HStack(alignment: .top, spacing: Theme.Space.xl) {
-                        StatTile(
-                            value: ByteFormat.string(model.safeTotal), label: "Safe to clear", color: Theme.safe,
-                            help: "Comes back by itself when needed.")
-                        StatTile(
-                            value: ByteFormat.string(yourCallTotal), label: "Your call", color: Theme.yourCall,
-                            help: "Your own files or data. Never ticked for you.")
-                        StatTile(value: ByteFormat.string(chosenSize), label: "Selected")
-                        Spacer(minLength: 0)
-                    }
-                    Text(
-                        "**Safe** items come back by themselves when needed. **Your call** items are your own files or data, so they're never ticked for you. Everything goes to the Trash first, so you can put it back."
-                    )
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    CleanUpSummary(
+                        safe: model.safeTotal, yourCall: yourCallTotal, selected: chosenSize,
+                        selectedCount: chosen.count)
 
                     ForEach(CleanGroup.allCases, id: \.self) { group in
                         let inGroup = recs.filter { $0.group == group }
@@ -111,14 +98,17 @@ struct RecommendationsView: View {
                 // One button instead of a menu, so nothing pops out below the window.
                 if chosen.isEmpty {
                     Button("Tick All Safe") { tickSafe() }
+                        .buttonStyle(BarButtonStyle())
                         .disabled(
                             !model.recommendations.contains { $0.label == .safe && !model.tickablePaths($0).isEmpty })
                 } else {
                     Button("Untick All") { model.selectedPaths = [] }
+                        .buttonStyle(BarButtonStyle())
                 }
                 Button("Move to Trash", systemImage: "trash") { model.askToTrash(chosen) }
                     .labelStyle(.titleAndIcon)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(BarButtonStyle(prominent: true))
+                    .keyboardShortcut(.delete, modifiers: .command)
                     .disabled(chosen.isEmpty)
             }
         }
@@ -180,10 +170,6 @@ struct RecommendationSection: View {
             HStack(spacing: Theme.Space.m) {
                 CheckBox(state: model.checkState(paths), tint: tint, disabled: paths.isEmpty) { model.toggle(paths) }
                     .help("Tick or untick everything in \(group.title)")
-                Image(systemName: group.symbol)
-                    .font(.title3)
-                    .foregroundStyle(group.label == .safe ? Theme.safe : Theme.yourCall)
-                    .frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Theme.Space.s) {
                         Text(group.title).font(.headline)
@@ -208,11 +194,14 @@ struct RecommendationSection: View {
                             .secondary)
                 }
                 Image(systemName: "chevron.down")
-                    .font(.callout.weight(.semibold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.primary.opacity(0.06)))
             }
-            .padding(Theme.Space.l)
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.vertical, 14)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() } }
             .accessibilityAddTraits(.isButton)
@@ -222,7 +211,7 @@ struct RecommendationSection: View {
                 Divider()
                 VStack(spacing: 0) {
                     ForEach(Array(recs.enumerated()), id: \.element.id) { index, rec in
-                        if index > 0 { Divider().padding(.leading, 70) }
+                        if index > 0 { Divider().padding(.leading, 72) }
                         RecommendationRow(rec: rec, tint: tint, startOpen: recs.count == 1 && rec.items.count > 1)
                     }
                 }
@@ -254,7 +243,10 @@ struct RecommendationRow: View {
                 } else {
                     Spacer().frame(width: 17)
                 }
-                AppIconView(bundleID: rec.appBundleID, fallback: rec.group.symbol, size: 26)
+                AppIconView(
+                    bundleID: rec.appBundleID,
+                    path: rec.appBundleID == nil ? rec.items.first?.path : nil,
+                    fallback: rec.command == nil ? "doc" : "terminal", size: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Theme.Space.s) {
                         Text(rec.title).fontWeight(.medium)
@@ -368,5 +360,69 @@ private struct ItemRow: View {
         .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, 5)
         .hoverHighlight()
+    }
+}
+
+/// The card at the top of Clean Up: how much is safe, how much is your call, and what's ticked.
+struct CleanUpSummary: View {
+    let safe: Int64
+    let yourCall: Int64
+    let selected: Int64
+    let selectedCount: Int
+
+    var body: some View {
+        Card(padding: Theme.Space.l + 4, spacing: Theme.Space.l) {
+            HStack(alignment: .top, spacing: 0) {
+                figure("Safe to clear", safe, Theme.safe, note: "Comes back by itself")
+                Divider().frame(height: 52).padding(.horizontal, Theme.Space.l)
+                figure("Your call", yourCall, Theme.yourCall, note: "Your files, never ticked for you")
+                Spacer(minLength: Theme.Space.l)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("Selected").font(.callout).foregroundStyle(.secondary)
+                    Text(ByteFormat.string(selected))
+                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(
+                        selectedCount == 0
+                            ? "Nothing ticked" : "\(selectedCount) \(selectedCount == 1 ? "item" : "items")"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .fixedSize()
+            }
+            // How the two kinds compare, at a glance.
+            GeometryReader { geo in
+                let total = max(Double(safe + yourCall), 1)
+                HStack(spacing: 3) {
+                    if safe > 0 {
+                        Capsule().fill(Theme.safe).frame(width: max(6, geo.size.width * Double(safe) / total))
+                    }
+                    if yourCall > 0 { Capsule().fill(Theme.yourCall) }
+                }
+            }
+            .frame(height: 8)
+            Label("Everything goes to the Trash first, so you can put it back.", systemImage: "arrow.uturn.backward")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .animation(.snappy(duration: 0.2), value: selected)
+    }
+
+    private func figure(_ title: String, _ bytes: Int64, _ color: Color, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(title)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            Text(ByteFormat.string(bytes))
+                .font(.system(size: 26, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+            Text(note).font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize()
     }
 }

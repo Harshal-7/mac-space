@@ -92,10 +92,11 @@ struct BigFilesView: View {
                 .monospacedDigit()
             } trailing: {
                 Button("Show in Finder") { chosen.forEach { model.showInFinder($0.path) } }
+                    .buttonStyle(BarButtonStyle())
                     .disabled(chosen.isEmpty)
                 Button("Move to Trash", systemImage: "trash") { model.askToTrash(chosen) }
                     .labelStyle(.titleAndIcon)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(BarButtonStyle(prominent: true))
                     .disabled(chosen.isEmpty)
             }
         }

@@ -98,13 +98,14 @@
             await snap(folder, "reopened")
         }
 
-        /// Clean Up scrolled down a little, to check content doesn't slide under the title.
+        /// Clean Up scrolled to the bottom, to check content doesn't slide under the title.
         private static func scrolled(_ model: AppModel, _ folder: String) async {
             model.screen = .recommendations
             try? await Task.sleep(for: .seconds(1.5))
             let scrolls = allViews(mainWindow?.contentView).compactMap { $0 as? NSScrollView }
             if let page = scrolls.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
-                page.contentView.scroll(to: NSPoint(x: 0, y: page.contentView.bounds.origin.y + 120))
+                let bottom = (page.documentView?.frame.height ?? 0) - page.contentView.bounds.height
+                page.contentView.scroll(to: NSPoint(x: 0, y: max(0, bottom)))
                 page.reflectScrolledClipView(page.contentView)
             }
             await snap(folder, "scrolled")
@@ -117,7 +118,9 @@
 
         /// Real mouse clicks on the sidebar rows.
         private static func clicks(_ model: AppModel, _ folder: String) async {
-            for (screen, y) in [(Screen.recommendations, 96.0), (.bigFiles, 126.0), (.history, 185.0)] {
+            for (screen, y) in [
+                (Screen.recommendations, 134.0), (.bigFiles, 170.0), (.history, 316.0), (.overview, 98.0),
+            ] {
                 await focus()
                 click(x: 90, yFromTop: y)
                 try? await Task.sleep(for: .milliseconds(600))

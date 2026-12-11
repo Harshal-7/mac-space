@@ -71,7 +71,7 @@ struct ActionBar<Leading: View, Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, Theme.Space.xl)
-        .padding(.vertical, Theme.Space.m)
+        .padding(.vertical, 14)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
     }
@@ -371,6 +371,27 @@ struct PrimaryCapsuleStyle: ButtonStyle {
             .background(Capsule().fill(accent.opacity(configuration.isPressed ? 0.75 : 1)))
             .opacity(isEnabled ? 1 : 0.5)
             .contentShape(Capsule())
+    }
+}
+
+/// The buttons in the bottom action bar: taller and roomier than the system's small bordered buttons.
+struct BarButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.appAccent) private var accent
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .padding(.horizontal, 16)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.control)
+                    .fill(prominent ? accent : Color.primary.opacity(0.09))
+            )
+            .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.4))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.control))
     }
 }
 
