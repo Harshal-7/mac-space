@@ -1,54 +1,34 @@
 # Mac Space
 
-A small, native Mac app that shows what fills your disk and helps you clear it safely.
-
-- **Overview**: how full the disk is, and a ring chart of your biggest folders. Click a slice to look inside.
-- **Recommendations**: things you can clear, found automatically: app caches, `.next` build folders, `node_modules` in projects you haven't touched for 60 days, the pnpm store, Chrome's on-device AI model, Claude's Cowork VM, Telegram/WhatsApp media, Docker data, old Downloads, big videos and leftovers from removed apps. Each one says what it is in plain words and is labelled **Safe** (comes back by itself) or **Your call** (never ticked for you, and needs an extra confirm).
-- **Big files**: every file over a size you pick (default 500 MB), with Show in Finder and Move to Trash.
-- **Memory**: how full your RAM is, which apps use the most (with Quit), Homebrew services like MySQL with Stop/Start, and what starts at login.
-- **History**: everything you moved to the Trash, with **Put back**.
+A free Mac app that shows what's filling your disk and memory, and helps you clear the safe stuff. Everything you clear goes to the Trash first, so you can always put it back.
 
 ## Install
 
-1. Download `MacSpace-<version>.dmg` from [Releases](https://github.com/Harshal-7/mac-space/releases) and drag **Mac Space** into Applications.
-2. Open it. When macOS says it can't check the app, click **Done** (not Move to Trash).
-3. Open System Settings → Privacy & Security, scroll down to "Mac Space was blocked", click **Open Anyway** and enter your password.
+1. Go to [Releases](https://github.com/Harshal-7/mac-space/releases/latest) and download the **MacSpace .dmg** file under Assets.
+2. Open the downloaded file and drag **Mac Space** into the **Applications** folder.
+3. Open **Mac Space** from Applications. macOS says it can't check the app. Click **Done**.
+4. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "Mac Space was blocked". Enter your Mac password.
+5. Mac Space opens. Follow its short steps to turn on **Full Disk Access**, so it can see your whole disk.
 
-Mac Space is free and not sold through Apple, which is why macOS asks once. Updates keep Full Disk Access because every version is signed with the same certificate.
+You only do steps 3 and 4 once. macOS asks because the app isn't sold through the App Store.
 
-## Safe by design
+Needs macOS 14 (Sonoma) or newer.
 
-- Everything goes to Finder's Trash. Mac Space never empties the Trash and never deletes anything for good.
-- It only touches your home folder and `/Applications`. System files, Keychains, Mail, Photos, iCloud Drive, Apple's own app data, running apps and Mac Space itself are always blocked. This is checked again right before every move.
-- It reads only file sizes and dates, never what's inside your files. No network calls, no tracking.
+**Update:** quit Mac Space, download the new .dmg and drag the new app into Applications, replacing the old one.
 
-## Full Disk Access
+**Uninstall:** drag Mac Space from Applications to the Trash.
 
-macOS hides some folders unless you allow it. The app walks you through it on first launch:
-System Settings → Privacy & Security → Full Disk Access → turn on **Mac Space**.
+## Is it safe?
 
-## Build from source
+- Nothing is removed unless you tick it and confirm, and it goes to the Trash, not deleted.
+- It never touches macOS system files, passwords, Mail, Photos or iCloud Drive.
+- It reads only file sizes and dates, never what's inside your files.
+- It works offline. No account, no tracking, nothing is uploaded.
 
-Needs macOS 14 or newer and either Xcode or just the Command Line Tools (`xcode-select --install`).
-
-```bash
-scripts/build-app.sh          # makes build/Mac Space.app
-open "build/Mac Space.app"
-scripts/test.sh               # unit tests
-swift format lint -r Sources Tests
-```
-
-With only the Command Line Tools, the scripts build against the newest macOS 26 SDK, because the macOS 27 SDK's SwiftUI needs a plugin that ships only with Xcode.
-
-## Making a release
+## For developers
 
 ```bash
-scripts/make-cert.sh     # once: free signing certificate in your login keychain (asks for your password)
-scripts/release.sh       # dist/MacSpace-<version>.dmg, then run the gh command it prints
+scripts/build-app.sh && open "build/Mac Space.app"   # build and run
+scripts/test.sh                                      # tests
+scripts/release.sh                                   # make the .dmg
 ```
-
-The certificate lives only in the release-maker's login keychain ("Mac Space Signing"), never in this repo.
-
-## Speed
-
-On an 8 GB M2 MacBook Air: about 1.2 million files in 15 seconds, using about 55 MB of memory. The last scan is saved, so the app opens instantly.
