@@ -1,37 +1,34 @@
 # Mac Space
 
-A small, native Mac app that shows what fills your disk and helps you clear it safely.
+A free Mac app that shows what's filling your disk and memory, and helps you clear the safe stuff. Everything you clear goes to the Trash first, so you can always put it back.
 
-- **Overview**: how full the disk is, and a ring chart of your biggest folders. Click a slice to look inside.
-- **Big files**: every file over a size you pick (default 500 MB), with Show in Finder and Move to Trash.
-- **History**: everything you moved to the Trash, with **Put back**.
+## Install
 
-Coming next: Recommendations (caches, build folders, old `node_modules`, app leftovers, each labelled *Safe* or *Your call*) and a Memory screen (apps using the most RAM, Homebrew services, login items).
+1. Go to [Releases](https://github.com/Harshal-7/mac-space/releases/latest) and download the **MacSpace .dmg** file under Assets.
+2. Open the downloaded file and drag **Mac Space** into the **Applications** folder.
+3. Open **Mac Space** from Applications. macOS says it can't check the app. Click **Done**.
+4. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "Mac Space was blocked". Enter your Mac password.
+5. Mac Space opens. Follow its short steps to turn on **Full Disk Access**, so it can see your whole disk.
 
-## Safe by design
+You only do steps 3 and 4 once. macOS asks because the app isn't sold through the App Store.
 
-- Everything goes to Finder's Trash. Mac Space never empties the Trash and never deletes anything for good.
-- It only touches your home folder and `/Applications`. System files, Keychains, Mail, Photos, iCloud Drive, Apple's own app data, running apps and Mac Space itself are always blocked. This is checked again right before every move.
-- It reads only file sizes and dates, never what's inside your files. No network calls, no tracking.
+Needs macOS 14 (Sonoma) or newer.
 
-## Full Disk Access
+**Update:** quit Mac Space, download the new .dmg and drag the new app into Applications, replacing the old one.
 
-macOS hides some folders unless you allow it. The app walks you through it on first launch:
-System Settings → Privacy & Security → Full Disk Access → turn on **Mac Space**.
+**Uninstall:** drag Mac Space from Applications to the Trash.
 
-## Build from source
+## Is it safe?
 
-Needs macOS 14 or newer and either Xcode or just the Command Line Tools (`xcode-select --install`).
+- Nothing is removed unless you tick it and confirm, and it goes to the Trash, not deleted.
+- It never touches macOS system files, passwords, Mail, Photos or iCloud Drive.
+- It reads only file sizes and dates, never what's inside your files.
+- It works offline. No account, no tracking, nothing is uploaded.
+
+## For developers
 
 ```bash
-scripts/build-app.sh          # makes build/Mac Space.app
-open "build/Mac Space.app"
-scripts/test.sh               # unit tests
-swift format lint -r Sources Tests
+scripts/build-app.sh && open "build/Mac Space.app"   # build and run
+scripts/test.sh                                      # tests
+scripts/release.sh                                   # make the .dmg
 ```
-
-With only the Command Line Tools, the scripts build against the newest macOS 26 SDK, because the macOS 27 SDK's SwiftUI needs a plugin that ships only with Xcode.
-
-## Speed
-
-On an 8 GB M2 MacBook Air: about 1.2 million files in 15 seconds, using about 55 MB of memory. The last scan is saved, so the app opens instantly.

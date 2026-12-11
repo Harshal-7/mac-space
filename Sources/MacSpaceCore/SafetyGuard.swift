@@ -62,11 +62,11 @@ public struct SafetyGuard: Sendable {
             // "com.apple." and ".Trash/" match by name start; the others are whole folders.
             let prefix = tree.hasSuffix("/") || tree.hasSuffix(".") ? tree : tree + "/"
             if real == tree || real.hasPrefix(prefix) {
-                return .blocked("Protected: holds passwords, mail, photos, cloud files or Apple's own app data.")
+                return .blocked("Protected: this holds passwords, mail, photos, iCloud files or Apple's own app data.")
             }
         }
         for item in protectedPaths where real == item || real.hasPrefix(item + "/") {
-            return .blocked("This app is running, or is Mac Space itself. Quit it first.")
+            return .blocked("This app is open, or it's Mac Space itself. Quit it first.")
         }
         if allowedRoots.dropFirst().contains(real) {
             return .blocked("This is a main folder of your Mac.")
@@ -80,16 +80,16 @@ public struct SafetyGuard: Sendable {
         guard verdict.isAllowed else { return verdict }
         var info = stat()
         guard lstat(item.path, &info) == 0 else {
-            return .blocked("It is not there any more.")
+            return .blocked("It's not there anymore.")
         }
         let isDirectory = (info.st_mode & S_IFMT) == S_IFDIR
         if isDirectory != item.isDirectory {
-            return .blocked("It changed since the scan. Scan again first.")
+            return .blocked("It changed since the last scan. Scan again first.")
         }
         if !isDirectory && (info.st_mode & S_IFMT) == S_IFREG {
             let size = Int64(info.st_blocks) * 512
             if size != item.size {
-                return .blocked("Its size changed since the scan. Scan again first.")
+                return .blocked("Its size changed since the last scan. Scan again first.")
             }
         }
         return .allowed

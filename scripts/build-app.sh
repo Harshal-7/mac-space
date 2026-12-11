@@ -20,6 +20,11 @@ if [ -f Resources/AppIcon.icns ]; then
   /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
 fi
 
+# Use the "Mac Space Signing" certificate from scripts/make-cert.sh when it exists. A fixed signature keeps
+# Full Disk Access turned on across rebuilds; ad-hoc ("-") changes every build, so macOS forgets the setting.
+if [ -z "${MACSPACE_SIGN_ID:-}" ] && security find-identity -v -p codesigning | grep -q '"Mac Space Signing"'; then
+  MACSPACE_SIGN_ID="Mac Space Signing"
+fi
 SIGN_ID="${MACSPACE_SIGN_ID:--}"
 codesign --force --sign "$SIGN_ID" --identifier io.github.harshal-7.macspace "$APP"
 echo "Built: $APP (signed with: $SIGN_ID)"

@@ -96,7 +96,7 @@ import Testing
     }
 
     @Test func formatsSizesLikeFinder() {
-        #expect(ByteFormat.string(0) == "Zero KB")
+        #expect(ByteFormat.string(0) == "0 KB")
         #expect(ByteFormat.string(1_500_000_000) == "1.5 GB")
     }
 }

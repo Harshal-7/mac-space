@@ -14,52 +14,62 @@ struct BigFilesView: View {
             .filter { $0.size >= Int64(limitMB) * ByteFormat.megabyte }
             .sorted(using: sortOrder)
         let chosen = files.filter { selection.contains($0.id) }
+        let totalSize = files.reduce(Int64(0)) { $0 + $1.size }
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Files bigger than")
-                Picker("Files bigger than", selection: $limitMB) {
-                    ForEach(limits, id: \.self) { mb in
-                        Text(mb >= 1000 ? "\(mb / 1000) GB" : "\(mb) MB").tag(mb)
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                PageIntro(text: Screen.bigFiles.intro)
+                HStack(spacing: Theme.Space.s) {
+                    Text("Bigger than")
+                    Picker("Bigger than", selection: $limitMB) {
+                        ForEach(limits, id: \.self) { mb in
+                            Text(mb >= 1000 ? "\(mb / 1000) GB" : "\(mb) MB").tag(mb)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    Spacer()
+                    Text("\(files.count) \(files.count == 1 ? "file" : "files") · \(ByteFormat.string(totalSize))")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                Spacer()
-                Text("\(files.count) files · \(ByteFormat.string(files.reduce(0) { $0 + $1.size }))")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
             }
-            .padding(14)
+            .padding(.horizontal, Theme.Space.page)
+            .padding(.vertical, Theme.Space.l)
 
             Table(files, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Name", value: \.name) { file in
-                    Label(file.name, systemImage: icon(for: file.name))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    Label {
+                        Text(file.name).lineLimit(1).truncationMode(.middle)
+                    } icon: {
+                        Image(systemName: icon(for: file.name)).foregroundStyle(.tint)
+                    }
                 }
-                .width(min: 180, ideal: 280)
+                .width(min: 180, ideal: 300)
                 TableColumn("Size", value: \.size) { file in
-                    Text(ByteFormat.string(file.size)).monospacedDigit()
+                    SizeText(bytes: file.size)
                 }
                 .width(min: 70, ideal: 90)
-                TableColumn("Last changed", value: \.changed) { file in
+                TableColumn("Last Changed", value: \.changed) { file in
                     Text(file.modified.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "–")
                         .foregroundStyle(.secondary)
                 }
-                .width(min: 90, ideal: 110)
-                TableColumn("Folder", value: \.folder) { file in
+                .width(min: 90, ideal: 120)
+                TableColumn("Where", value: \.folder) { file in
                     Text(model.shortPath(file.folder))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                 }
+                // Without a width, this column asked for the longest path's full width and the page spilled
+                // out of the window.
+                .width(min: 120, ideal: 220)
             }
             .contextMenu(forSelectionType: FileItem.ID.self) { ids in
                 let items = files.filter { ids.contains($0.id) }
                 Button("Show in Finder") { items.forEach { model.showInFinder($0.path) } }
-                Button("Move to Trash…") { model.askToTrash(items) }
+                Button("Move to Trash") { model.askToTrash(items) }
                     .disabled(items.contains { model.blockReason($0.path) != nil })
             } primaryAction: { ids in
                 files.filter { ids.contains($0.id) }.forEach { model.showInFinder($0.path) }
@@ -68,24 +78,27 @@ struct BigFilesView: View {
                 if files.isEmpty {
                     ContentUnavailableView(
                         "No files that big", systemImage: "checkmark.circle",
-                        description: Text("Try a smaller limit above."))
+                        description: Text("Pick a smaller size above."))
                 }
             }
 
-            HStack {
+            ActionBar {
                 Text(
                     chosen.isEmpty
-                        ? "Select files to act on them. Double-click shows the file in Finder."
+                        ? "Select files to act on them. Hold ⌘ to select more than one."
                         : "\(chosen.count) selected · \(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))"
                 )
                 .foregroundStyle(.secondary)
-                Spacer()
+                .monospacedDigit()
+            } trailing: {
                 Button("Show in Finder") { chosen.forEach { model.showInFinder($0.path) } }
+                    .buttonStyle(BarButtonStyle())
                     .disabled(chosen.isEmpty)
-                Button("Move to Trash…") { model.askToTrash(chosen) }
+                Button("Move to Trash", systemImage: "trash") { model.askToTrash(chosen) }
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(BarButtonStyle(prominent: true))
                     .disabled(chosen.isEmpty)
             }
-            .padding(12)
         }
         .onChange(of: model.result?.bigFiles.count) {
             selection = selection.filter { id in model.result?.bigFiles.contains { $0.id == id } == true }

@@ -1,0 +1,13 @@
+How to open Mac Space
+
+Mac Space is free and isn't sold through Apple, so macOS asks you to confirm it once.
+
+1. Drag "Mac Space" into the Applications folder.
+2. Open it. When macOS says it can't check the app, click "Done" (not "Move to Trash").
+3. Open System Settings → Privacy & Security, scroll down to "Mac Space was blocked", click "Open Anyway" and enter your password. Mac Space opens.
+
+Then Mac Space shows you how to turn on Full Disk Access, so it can see your whole disk.
+
+Updating: download the new version, quit Mac Space, and replace the old app in Applications. Full Disk Access stays on.
+
+Safe by design: everything you clear goes to the Trash first, system files are never touched, and the app makes no network calls.
