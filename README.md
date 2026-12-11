@@ -4,11 +4,25 @@ A free Mac app that shows what's filling your disk and memory, and helps you cle
 
 ## Install
 
-1. Go to [Releases](https://github.com/Harshal-7/mac-space/releases/latest) and download the **MacSpace .dmg** file under Assets.
-2. Open the downloaded file and drag **Mac Space** into the **Applications** folder.
-3. Open **Mac Space** from Applications. macOS says it can't check the app. Click **Done**.
-4. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "Mac Space was blocked". Enter your Mac password.
-5. Mac Space opens. Follow its short steps to turn on **Full Disk Access**, so it can see your whole disk.
+**1.** Go to [the download page](https://github.com/Harshal-7/mac-space/releases/latest). Under **Assets**, click the **.dmg** file.
+
+<img src="docs/install/step1.png" width="600" alt="Step 1: click the .dmg file under Assets">
+
+**2.** Open the downloaded file and drag **Mac Space** onto **Applications**.
+
+<img src="docs/install/step2.png" width="600" alt="Step 2: drag Mac Space onto Applications">
+
+**3.** Open **Mac Space** from your Applications folder. macOS stops it the first time. Click **Done**.
+
+<img src="docs/install/step3.png" width="600" alt="Step 3: click Done">
+
+**4.** Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. Enter your Mac password.
+
+<img src="docs/install/step4.png" width="600" alt="Step 4: click Open Anyway in Privacy & Security">
+
+**5.** Mac Space opens. Follow its 3 short steps to turn on **Full Disk Access**, so it can see your whole disk.
+
+<img src="docs/install/step5.png" width="600" alt="Step 5: turn on Full Disk Access">
 
 You only do steps 3 and 4 once. macOS asks because the app isn't sold through the App Store.
 
