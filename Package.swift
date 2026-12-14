@@ -16,6 +16,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
+            name: "MacSpaceTests",
+            dependencies: ["MacSpace", "MacSpaceCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
             name: "MacSpaceCoreTests",
             dependencies: ["MacSpaceCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]

@@ -3,11 +3,34 @@ import MacSpaceCore
 import Observation
 import SwiftUI
 
+#if DEBUG
+    /// Made-up data for screenshots and tests. A model built from this never reads the real Mac:
+    /// no scan file, no running apps, no Finder, no shell, no Trash.
+    struct FixtureSetup {
+        var home = "/Users/demo"
+        var result: ScanResult?
+        var disk: DiskUsage?
+        var history: [CleanupRecord] = []
+        var recommendations: [Recommendation] = []
+        /// Builds recommendations from the scan, like the real engine does (with the Mac's own lookups swapped out).
+        var recommend: (ScanResult) -> [Recommendation] = { _ in [] }
+        var runningBundleIDs: Set<String> = []
+        /// Friendly names for the running bundle ids ("Quit Telegram first").
+        var appNames: [String: String] = [:]
+        var protectedPaths: Set<String> = []
+        var hasFullDiskAccess = true
+        var accent: AccentTheme = .violet
+        var appearance: AppearanceChoice = .light
+        var onboardingDone = true
+        var memory: MemoryFixture?
+    }
+#endif
+
 /// Everything the screens share: the last scan, disk numbers, Trash history.
 @MainActor @Observable
 final class AppModel {
     var result: ScanResult?
-    var disk: DiskInfo?
+    var disk: DiskUsage?
     var scanning = false
     var progressFiles = 0
     var progressBytes: Int64 = 0
@@ -27,8 +50,26 @@ final class AppModel {
     var accent: AccentTheme =
         AccentTheme(rawValue: UserDefaults.standard.string(forKey: AccentTheme.storageKey) ?? "") ?? .standard
     {
-        didSet { UserDefaults.standard.set(accent.rawValue, forKey: AccentTheme.storageKey) }
+        didSet { if !isFixture { UserDefaults.standard.set(accent.rawValue, forKey: AccentTheme.storageKey) } }
     }
+    /// Light, dark or follow the Mac.
+    var appearance: AppearanceChoice =
+        AppearanceChoice(rawValue: UserDefaults.standard.string(forKey: AppearanceChoice.storageKey) ?? "") ?? .system
+    {
+        didSet { if !isFixture { UserDefaults.standard.set(appearance.rawValue, forKey: AppearanceChoice.storageKey) } }
+    }
+    /// The small hints at the bottom of Overview.
+    var showStorageTips: Bool =
+        UserDefaults.standard.object(forKey: "showStorageTips") as? Bool ?? true
+    {
+        didSet { if !isFixture { UserDefaults.standard.set(showStorageTips, forKey: "showStorageTips") } }
+    }
+    /// The welcome pages before the first scan.
+    var onboardingDone: Bool {
+        didSet { if !isFixture { UserDefaults.standard.set(onboardingDone, forKey: "onboardingDone") } }
+    }
+    /// Why the last scan ended without results (stopped by the user, or it failed).
+    var scanProblem: ScanProblem?
     var history: [CleanupRecord] = []
     private(set) var safety = SafetyGuard()
     var recommendations: [Recommendation] = []
@@ -40,13 +81,46 @@ final class AppModel {
     var runningCommand: String?
     private var selectionReady = false
 
-    let home = NSHomeDirectory()
-    private let historyStore = HistoryStore()
+    let home: String
+    /// True on made-up data: nothing here may look at or change the real Mac.
+    let isFixture: Bool
+    /// Names for running apps, used only when `isFixture` is on.
+    private var fixtureAppNames: [String: String] = [:]
+    #if DEBUG
+        private var fixtureRecommend: (ScanResult) -> [Recommendation] = { _ in [] }
+    #endif
+    /// What the fixture run "opened" instead of really opening it (checked by tests).
+    private(set) var fixtureLog: [String] = []
+    private let historyStore: HistoryStore
     private var progress: ScanProgress?
+    let memory: MemoryModel
+
+    // The things that touch the real Mac go through these, so tests can swap them for fakes.
+    var mover: @MainActor (_ items: [FileItem], _ safety: SafetyGuard, _ history: HistoryStore) -> [MoveResult] = {
+        items, safety, history in
+        TrashService(safety: safety, history: history).moveToTrash(items).map {
+            MoveResult(item: $0.item, problem: $0.problem)
+        }
+    }
+    var restorer:
+        @MainActor (_ item: TrashedItem, _ recordID: UUID, _ safety: SafetyGuard, _ history: HistoryStore) throws ->
+            Void =
+            { item, id, safety, history in
+                try TrashService(safety: safety, history: history).putBack(item, recordID: id)
+            }
+    var commandRunner: @Sendable (_ line: String) -> (status: Int32, output: String) = { ShellRunner.run($0) }
+    var diskProvider: @MainActor () -> DiskUsage? = { DiskUsage.current() }
 
     init() {
-        result = ScanStore.load()
-        disk = DiskInfo.current()
+        home = NSHomeDirectory()
+        isFixture = false
+        historyStore = HistoryStore()
+        memory = MemoryModel()
+        let saved = ScanStore.load()
+        result = saved
+        // People who already have results have seen the welcome pages.
+        onboardingDone = UserDefaults.standard.bool(forKey: "onboardingDone") || saved != nil
+        disk = DiskUsage.current()
         history = historyStore.records
         // Show the Full Disk Access help by itself only once. After that it opens from the sidebar.
         if hasFullDiskAccess && UserDefaults.standard.bool(forKey: "accessWasOff") {
@@ -55,7 +129,8 @@ final class AppModel {
             accessTurnedOn()
         }
         if !hasFullDiskAccess { UserDefaults.standard.set(true, forKey: "accessWasOff") }
-        if !hasFullDiskAccess && !UserDefaults.standard.bool(forKey: "setupShown") {
+        // New people get the same help inside the welcome pages, so the sheet waits until those are done.
+        if !hasFullDiskAccess && onboardingDone && !UserDefaults.standard.bool(forKey: "setupShown") {
             showSetup = true
             UserDefaults.standard.set(true, forKey: "setupShown")
         }
@@ -63,11 +138,61 @@ final class AppModel {
         refreshRecommendations()
     }
 
+    #if DEBUG
+        /// A model on made-up data. It never reads the scan file, the running apps, Finder or the Trash.
+        init(fixture setup: FixtureSetup) {
+            home = setup.home
+            isFixture = true
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("macspace-fixture-\(UUID())")
+            historyStore = HistoryStore(folder: scratch)
+            memory = MemoryModel(fixture: setup.memory ?? .standard)
+            result = setup.result
+            disk = setup.disk
+            // The fixture history lives in the scratch store, so adding and putting back behave like the real thing.
+            for record in setup.history.reversed() { historyStore.add(record) }
+            history = historyStore.records
+            recommendations = setup.recommendations
+            runningBundleIDs = setup.runningBundleIDs
+            fixtureAppNames = setup.appNames
+            fixtureRecommend = setup.recommend
+            hasFullDiskAccess = setup.hasFullDiskAccess
+            accent = setup.accent
+            appearance = setup.appearance
+            showStorageTips = true
+            onboardingDone = setup.onboardingDone
+            safety = SafetyGuard(home: setup.home, protectedPaths: setup.protectedPaths)
+            selectionReady = true
+            diskProvider = { setup.disk }
+            mover = { items, safety, history in
+                // Same verdicts as the real service, but nothing is moved and nothing on disk is looked at.
+                var moved: [TrashedItem] = []
+                var outcomes: [MoveResult] = []
+                for item in items {
+                    if case .blocked(let reason) = safety.check(item.path) {
+                        outcomes.append(MoveResult(item: item, problem: reason))
+                    } else {
+                        moved.append(Fixtures.trashedItem(path: item.path, size: item.size))
+                        outcomes.append(MoveResult(item: item, problem: nil))
+                    }
+                }
+                if !moved.isEmpty { history.add(Fixtures.record(items: moved)) }
+                return outcomes
+            }
+            restorer = { item, id, _, history in
+                // Anything named "missing" plays an item that was taken out of the Trash.
+                if item.trashedPath.contains("missing") { throw PutBackError.notInTrash }
+                history.markPutBack(recordID: id, originalPath: item.originalPath)
+            }
+            commandRunner = { line in (0, "fixture: would run \(line)") }
+        }
+    #endif
+
     // MARK: Scanning
 
     func scan() {
         guard !scanning else { return }
         scanning = true
+        scanProblem = nil
         notice = nil
         let progress = ScanProgress()
         self.progress = progress
@@ -85,16 +210,28 @@ final class AppModel {
         Task.detached(priority: .utility) { [weak self] in
             let outcome = try? await Scanner(options: options, progress: progress).scan()
             if let outcome { ScanStore.save(outcome) }
-            await self?.finishScan(outcome)
+            await self?.finishScan(outcome, stopped: progress.isCancelled)
         }
     }
 
-    private func finishScan(_ outcome: ScanResult?) {
+    private func finishScan(_ outcome: ScanResult?, stopped: Bool) {
         if let outcome { result = outcome }
         scanning = false
-        disk = DiskInfo.current()
+        disk = diskProvider()
         refreshSafety()
-        if outcome != nil { refreshRecommendations(resetSelection: true) }
+        if outcome != nil {
+            scanProblem = nil
+            refreshRecommendations(resetSelection: true)
+            return
+        }
+        // No results came back. Keep whatever was shown before and say what happened.
+        scanProblem = stopped ? .stopped : .interrupted
+        if result != nil {
+            notice =
+                stopped
+                ? Notice("Scan stopped. Your earlier results are still shown.", .info)
+                : Notice("The scan didn't finish. Your earlier results are still shown.", .warning)
+        }
     }
 
     func cancelScan() {
@@ -111,8 +248,7 @@ final class AppModel {
 
     func confirmTrash() {
         refreshSafety()
-        let service = TrashService(safety: safety, history: historyStore)
-        let outcomes = service.moveToTrash(pendingTrash)
+        let outcomes = mover(pendingTrash, safety, historyStore)
         pendingTrash = []
         showTrashConfirm = false
 
@@ -128,10 +264,11 @@ final class AppModel {
                 result?.itemRemoved(path: outcome.item.path, size: outcome.item.size)
             }
         }
-        if let result { saveInBackground(result) }
+        if let result, !isFixture { saveInBackground(result) }
         refreshRecommendations()
+        selectedPaths.subtract(outcomes.filter { $0.problem == nil }.map(\.item.path))
         history = historyStore.records
-        disk = DiskInfo.current()
+        disk = diskProvider()
 
         var text =
             movedCount > 0
@@ -144,9 +281,8 @@ final class AppModel {
     }
 
     func putBack(_ item: TrashedItem, from record: CleanupRecord) {
-        let service = TrashService(safety: safety, history: historyStore)
         do {
-            try service.putBack(item, recordID: record.id)
+            try restorer(item, record.id, safety, historyStore)
             notice = Notice(
                 "Put \((item.originalPath as NSString).lastPathComponent) back where it was. Scan again to see it in the lists.",
                 .success)
@@ -154,7 +290,7 @@ final class AppModel {
             notice = Notice("Couldn't put it back. \(error.localizedDescription)", .warning)
         }
         history = historyStore.records
-        disk = DiskInfo.current()
+        disk = diskProvider()
     }
 
     /// Why an item can't be moved, or nil if it can.
@@ -166,6 +302,12 @@ final class AppModel {
     // MARK: Recommendations
 
     func refreshRecommendations(resetSelection: Bool = false) {
+        guard !isFixture else {
+            #if DEBUG
+                recommendations = result.map { fixtureRecommend($0) } ?? []
+            #endif
+            return
+        }
         guard let result else {
             recommendations = []
             return
@@ -184,9 +326,8 @@ final class AppModel {
         recommendations = found
         let valid = Set(found.flatMap(\.items).map(\.path))
         if resetSelection || !selectionReady {
-            // Safe items start ticked; "your call" items never do.
-            selectedPaths = Set(
-                found.filter { $0.label == .safe && mustQuit($0) == nil }.flatMap(\.items).map(\.path))
+            // Nothing starts ticked. "Select rebuildable" ticks only what is safe, on purpose.
+            selectedPaths = []
             selectionReady = true
         } else {
             selectedPaths.formIntersection(valid)
@@ -204,14 +345,16 @@ final class AppModel {
     /// The name of an app that must be closed before this card can be cleared, if one is open.
     func mustQuit(_ rec: Recommendation) -> String? {
         guard let id = rec.quitFirst.first(where: { runningBundleIDs.contains($0) }) else { return nil }
+        if isFixture { return fixtureAppNames[id] ?? id }
         return NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? id
     }
 
     func runCommand(_ rec: Recommendation) {
         guard let command = rec.command, runningCommand == nil else { return }
         runningCommand = rec.id
+        let runner = commandRunner
         Task.detached(priority: .userInitiated) { [weak self] in
-            let run = ShellRunner.run(command.shellLine)
+            let run = runner(command.shellLine)
             await self?.commandFinished(command, run.status, run.output)
         }
     }
@@ -223,10 +366,11 @@ final class AppModel {
             status == 0
             ? Notice("\(command.display) is done. Scan again to see the new sizes.\n\(lastLines)", .success)
             : Notice("\(command.display) didn't work (error \(status)).\n\(lastLines)", .warning)
-        disk = DiskInfo.current()
+        disk = diskProvider()
     }
 
     func refreshRunning() {
+        guard !isFixture else { return }
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
     }
 
@@ -237,6 +381,7 @@ final class AppModel {
     }
 
     func refreshAccess() {
+        guard !isFixture else { return }
         let wasOn = hasFullDiskAccess
         hasFullDiskAccess = FullDiskAccess.isGranted()
         if hasFullDiskAccess && !wasOn { accessTurnedOn() }
@@ -262,11 +407,13 @@ final class AppModel {
     }
 
     func showInFinder(_ path: String) {
+        guard !isFixture else { return fixtureLog.append("finder:" + path) }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
     /// macOS applies a new Full Disk Access setting only after the app restarts.
     func reopen() {
+        guard !isFixture else { return fixtureLog.append("reopen") }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
@@ -275,11 +422,13 @@ final class AppModel {
     }
 
     func openFullDiskAccessSettings() {
+        guard !isFixture else { return fixtureLog.append("open-full-disk-access") }
         NSWorkspace.shared.open(FullDiskAccess.settingsURL)
     }
 
     /// Running apps and Mac Space itself can never be moved.
     private func refreshSafety() {
+        guard !isFixture else { return }
         var running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path })
         running.insert(Bundle.main.bundlePath)
         safety = SafetyGuard(home: home, protectedPaths: running)
@@ -314,4 +463,18 @@ struct Notice: Equatable {
         self.kind = kind
         self.hideAfter = hideAfter ?? (kind == .success ? 6 : nil)
     }
+}
+
+/// Why a scan ended without results.
+enum ScanProblem: Equatable {
+    /// The person pressed Stop.
+    case stopped
+    /// It ended by itself without finishing.
+    case interrupted
+}
+
+/// What happened to one item when it was moved to the Trash. nil `problem` means it moved.
+struct MoveResult {
+    let item: FileItem
+    let problem: String?
 }
