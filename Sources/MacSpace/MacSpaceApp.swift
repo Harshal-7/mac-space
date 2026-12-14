@@ -4,18 +4,29 @@ import SwiftUI
 @main
 struct MacSpaceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
 
     init() {
         // Lets the app show in the Dock and take focus even when started from the terminal.
         NSApplication.shared.setActivationPolicy(.regular)
+        #if DEBUG
+            // Pictures and tests run on made-up data, never on this Mac's real files.
+            if ProcessInfo.processInfo.environment["MACSPACE_FIXTURES"] != nil
+                || ProcessInfo.processInfo.environment["MACSPACE_SNAPSHOTS"] != nil
+            {
+                _model = State(initialValue: Fixtures.model())
+                return
+            }
+        #endif
+        _model = State(initialValue: AppModel())
     }
 
     var body: some Scene {
         Window("Mac Space", id: "main") {
             ContentView()
                 .themed(model)
-                .frame(minWidth: 920, minHeight: 620)
+                .frame(minWidth: Theme.Size.minWindow.width, minHeight: Theme.Size.minWindow.height)
+                .background(WindowSetup())
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     model.refreshAccess()
                     model.refreshRunning()
@@ -24,18 +35,22 @@ struct MacSpaceApp: App {
                     .task { await DebugSnapshots.runIfAsked(model) }
                 #endif
         }
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: Theme.Size.launchWindow.width, height: Theme.Size.launchWindow.height)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // Settings is a page inside the window now, so ⌘, switches to it.
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.screen = .settings }.keyboardShortcut(",")
+            }
             CommandMenu("Scan") {
                 Button("Scan Again") { model.scan() }
                     .keyboardShortcut("r")
                     .disabled(model.scanning)
+                Button("Stop Scan") { model.cancelScan() }
+                    .keyboardShortcut(".")
+                    .disabled(!model.scanning)
             }
-        }
-
-        Settings {
-            SettingsView().themed(model)
         }
     }
 }
@@ -50,85 +65,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = sender.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true })
         {
             window.makeKeyAndOrderFront(nil)
-            // The rebuilt window forgets the sidebar width, so set it again once it's laid out.
-            DispatchQueue.main.async { Self.splitView(in: window.contentView)?.setPosition(240, ofDividerAt: 0) }
             return false
         }
         return true
     }
+}
 
-    private static func splitView(in view: NSView?) -> NSSplitView? {
-        guard let view else { return nil }
-        if let split = view as? NSSplitView { return split }
-        return view.subviews.lazy.compactMap { splitView(in: $0) }.first
+/// Makes the window's own title bar see-through, so the toolbar and sidebar draw up to the top edge.
+private struct WindowSetup: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isMovableByWindowBackground = false
+        }
+        return view
     }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 extension View {
-    /// Applies the colour theme picked in Settings.
+    /// Applies the colour theme and light/dark choice from Settings.
     func themed(_ model: AppModel) -> some View {
         environment(model)
             .tint(model.accent.accent)
             .environment(\.appAccent, model.accent.accent)
-            .environment(\.ringPalette, model.accent.ring)
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        Form {
-            Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: Theme.Space.m)], spacing: Theme.Space.m)
-                {
-                    ForEach(AccentTheme.allCases) { theme in
-                        Button {
-                            model.accent = theme
-                        } label: {
-                            HStack(spacing: Theme.Space.s) {
-                                Circle().fill(theme.accent).frame(width: 18, height: 18)
-                                    .overlay {
-                                        if model.accent == theme {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 9, weight: .heavy))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                                Text(theme.name)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: Theme.Radius.control)
-                                    .strokeBorder(model.accent == theme ? theme.accent : Theme.cardEdge, lineWidth: 1.5)
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            } header: {
-                Text("Color")
-            } footer: {
-                Text("Used for buttons, ticks and the folder chart. Light and dark mode follow your Mac's setting.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section("What Mac Space scans") {
-                Text(
-                    "Your home folder and the Applications folder. It reads only sizes and dates, never what's inside your files, and it never touches macOS system files."
-                )
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+            .environment(\.fixtureMode, model.isFixture)
+            .preferredColorScheme(model.appearance.scheme)
     }
 }

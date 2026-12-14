@@ -3,7 +3,7 @@ import MacSpaceCore
 import SwiftUI
 
 enum Screen: String, CaseIterable, Identifiable {
-    case overview, recommendations, bigFiles, memory, history
+    case overview, recommendations, bigFiles, memory, history, settings
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum Screen: String, CaseIterable, Identifiable {
         case .bigFiles: return "Big Files"
         case .memory: return "Memory"
         case .history: return "History"
+        case .settings: return "Settings"
         }
     }
 
@@ -24,322 +25,330 @@ enum Screen: String, CaseIterable, Identifiable {
         case .bigFiles: return "doc.on.doc.fill"
         case .memory: return "memorychip.fill"
         case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape.fill"
         }
     }
 
-    /// One line that tells a new user what the screen is for.
-    var intro: String {
+    /// Screens that work without a finished scan.
+    var worksWithoutScan: Bool {
         switch self {
-        case .overview:
-            return "What's using space on your Mac. Click a slice or a folder to look inside."
-        case .recommendations:
-            return "Things Mac Space found that you can clear. Tick what you want gone, then move it to the Trash."
-        case .bigFiles:
-            return "Single files over the size you pick. Double-click a file to show it in Finder."
-        case .memory:
-            return "How much memory (RAM) your Mac is using, and what's using it. Updates every few seconds."
-        case .history:
-            return "Everything you've moved to the Trash with Mac Space, so you can put things back."
+        case .memory, .history, .settings: return true
+        case .overview, .recommendations, .bigFiles: return false
         }
+    }
+
+    /// The ⌘ number that opens the screen.
+    var shortcutKey: KeyEquivalent {
+        KeyEquivalent(Character("\((Screen.allCases.firstIndex(of: self) ?? 0) + 1)"))
     }
 }
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    // Kept in sync with model.screen, so buttons elsewhere (like "Free up … safely") can switch screens.
-    @State private var selection: Screen? = .overview
+    @Environment(\.appAccent) private var accent
+    @State private var showSidebar = true
 
     var body: some View {
         @Bindable var model = model
         let screen = model.screen ?? .overview
-        NavigationSplitView {
-            Sidebar(selection: $selection, badge: badge(for:))
-                .navigationSplitViewColumnWidth(240)
-                .safeAreaInset(edge: .bottom) { SidebarFooter() }
-                // No show/hide button: with five screens the sidebar always fits, and macOS's slide
-                // animation pushed the page off the right edge before snapping back.
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
-            VStack(spacing: 0) {
-                if let notice = model.notice {
-                    NoticeBar(text: notice.text, kind: notice.kind) { model.notice = nil }
-                        .transition(.move(edge: .top).combined(with: .opacity))
+        ZStack {
+            HStack(spacing: 0) {
+                if showSidebar {
+                    SidebarView(badge: badge(for:))
+                        .frame(width: Theme.Size.sidebarWidth)
+                        .background(Theme.sidebar)
+                    Rectangle().fill(Theme.line).frame(width: 1)
                 }
-                Group {
-                    if screen == .memory {
-                        MemoryView()
-                    } else if model.result == nil && !model.scanning {
-                        FirstScanView()
-                    } else if model.result == nil {
-                        ScanningView()
-                    } else {
-                        switch screen {
-                        case .overview: OverviewView()
-                        case .recommendations: RecommendationsView()
-                        case .bigFiles: BigFilesView()
-                        case .memory: MemoryView()
-                        case .history: HistoryView()
+                VStack(spacing: 0) {
+                    ToolbarBar(screen: screen, showSidebar: $showSidebar)
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                    if let notice = model.notice {
+                        NoticeBar(text: notice.text, kind: notice.kind) { model.notice = nil }
+                    }
+                    Group {
+                        if let flow = flow(for: screen) {
+                            flow
+                        } else {
+                            switch screen {
+                            case .overview: OverviewView()
+                            case .recommendations: CleanUpView()
+                            case .bigFiles: BigFilesView()
+                            case .memory: MemoryView()
+                            case .history: HistoryView()
+                            case .settings: SettingsView()
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if screen != .memory { ScanStatusBar() }
-            }
-            .animation(.snappy(duration: 0.25), value: model.notice)
-            .navigationTitle(screen.title)
-            .navigationSubtitle(subtitle(for: screen))
-            .toolbarBackground(.hidden, for: .windowToolbar)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    if model.scanning {
-                        Button("Stop Scan", systemImage: "stop.circle") { model.cancelScan() }
-                            .labelStyle(.titleAndIcon)
-                    } else {
-                        Button(model.result == nil ? "Scan" : "Scan Again", systemImage: "arrow.clockwise") {
-                            model.scan()
-                        }
-                        .labelStyle(.titleAndIcon)
-                        .buttonStyle(PrimaryCapsuleStyle())
-                        .help("Look through your home folder and Applications again (⌘R)")
-                    }
-                }
-                .hidesSharedToolbarBackground()
             }
         }
-        .onChange(of: selection) { _, new in if let new, model.screen != new { model.screen = new } }
-        .onChange(of: model.screen) { _, new in if selection != new { selection = new } }
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.ink)
+        .background(Theme.canvas)
+        .frame(minWidth: Theme.Size.minWindow.width, minHeight: Theme.Size.minWindow.height)
+        .ignoresSafeArea()
         .sheet(isPresented: $model.showSetup) { SetupView().themed(model) }
         .sheet(isPresented: $model.showTrashConfirm) { TrashConfirmView().themed(model) }
+    }
+
+    /// The welcome pages, first scan, scanning and "interrupted" screens that replace a page while there are no results.
+    private func flow(for screen: Screen) -> AnyView? {
+        guard !screen.worksWithoutScan, model.result == nil else { return nil }
+        if model.scanning { return AnyView(ScanningFlow()) }
+        if model.scanProblem == .interrupted { return AnyView(InterruptedFlow()) }
+        if !model.onboardingDone { return AnyView(OnboardingFlow()) }
+        return AnyView(FirstScanFlow())
     }
 
     private func badge(for screen: Screen) -> String? {
         guard screen == .recommendations, model.safeTotal > 0 else { return nil }
         return ByteFormat.string(model.safeTotal)
     }
+}
 
-    /// The small grey line under the window title, like "1 running" in other Mac apps.
-    private func subtitle(for screen: Screen) -> String {
-        switch screen {
-        case .overview:
-            guard let disk = model.disk, disk.total > 0 else { return "" }
-            return "\(ByteFormat.string(disk.free)) free"
-        case .recommendations:
-            return model.safeTotal > 0 ? "\(ByteFormat.string(model.safeTotal)) safe to clear" : ""
-        case .bigFiles, .memory, .history:
-            return ""
+// MARK: - Toolbar
+
+/// The 54 pt bar on top of every page: sidebar button, title, scan status and the scan button.
+private struct ToolbarBar: View {
+    @Environment(AppModel.self) private var model
+    let screen: Screen
+    @Binding var showSidebar: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            // Room for the window's traffic-light buttons when the sidebar is hidden.
+            if !showSidebar { Color.clear.frame(width: 58, height: 1) }
+            Button {
+                showSidebar.toggle()
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 25, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show or hide the sidebar (⌃⌘S)")
+            .keyboardShortcut("s", modifiers: [.command, .control])
+            .accessibilityLabel("Toggle sidebar")
+            Text(screen.title).font(.system(size: 14, weight: .semibold))
+            Spacer(minLength: 8)
+            ScanStatus()
+            if model.scanning {
+                Button("Stop Scan", systemImage: "stop.circle") { model.cancelScan() }
+                    .buttonStyle(QuietStyle())
+                    .help("Stop the scan. Your earlier results stay.")
+            } else if screen != .settings && screen != .memory {
+                Button(model.result == nil ? "Scan" : "Scan Again", systemImage: "arrow.clockwise") { model.scan() }
+                    .buttonStyle(QuietStyle())
+                    .help("Look through your home folder and Applications again (⌘R)")
+            }
         }
+        .padding(.horizontal, 20)
+        .frame(height: Theme.Size.toolbarHeight)
+        .background(Theme.surface)
+        .background(WindowDragArea())
     }
 }
 
-/// The sidebar: grouped screens with a soft grey highlight on the open one.
-/// Drawn by hand (not a List) so the highlight, sizes and spacing are ours, not the system blue.
-struct Sidebar: View {
-    @Binding var selection: Screen?
-    let badge: (Screen) -> String?
-    @Environment(\.appAccent) private var accent
-
-    private let groups: [(String, [Screen])] = [
-        ("Disk", [.overview, .recommendations, .bigFiles]),
-        ("Mac", [.memory]),
-        ("Activity", [.history]),
-    ]
+/// What the last scan did, in one short line.
+private struct ScanStatus: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        // Five screens always fit (the window is at least 620 tall), so no scroll view: it added a big gap on top.
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(groups, id: \.0) { name, screens in
-                Text(name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, Theme.Space.s)
-                    .padding(.top, name == groups.first?.0 ? Theme.Space.xs : Theme.Space.l)
-                    .padding(.bottom, Theme.Space.xs)
-                ForEach(screens) { item in
-                    SidebarRow(
-                        screen: item, selected: selection == item, badge: badge(item), accent: accent
-                    ) { selection = item }
+        Group {
+            if model.scanning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(
+                        "Scanning · \(model.progressFiles.formatted()) files · \(ByteFormat.string(model.progressBytes))"
+                    )
+                }
+                .help(model.progressPath.isEmpty ? "Scanning…" : model.shortPath(model.progressPath))
+            } else if let result = model.result {
+                HStack(spacing: 6) {
+                    Text("Scanned \(result.date.formatted(.relative(presentation: .named)))")
+                    if !result.skipped.isEmpty {
+                        Text("· \(result.skipped.count) private")
+                            .foregroundStyle(Theme.yourCall)
+                            .help(
+                                model.hasFullDiskAccess
+                                    ? "macOS keeps \(result.skipped.count) folders private even with Full Disk Access."
+                                    : "Turn on Full Disk Access to include \(result.skipped.count) private folders.")
+                    }
+                }
+                .help("\(result.root.fileCount.formatted()) files in \(Int(result.duration.rounded())) seconds")
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Theme.muted)
+        .monospacedDigit()
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Lets the window be dragged by the bar, since the system title bar is hidden.
+private struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+    }
+
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+// MARK: - Sidebar
+
+/// The sidebar: app name, grouped screens, disk meter, Full Disk Access status and Settings.
+struct SidebarView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.appAccent) private var accent
+    let badge: (Screen) -> String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The window's traffic lights sit here.
+            Color.clear.frame(height: 53)
+            HStack(spacing: 10) {
+                AppMark()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mac Space").font(.system(size: 16, weight: .bold)).tracking(-0.3)
+                    Text("Macintosh HD").font(.system(size: 11)).foregroundStyle(Theme.muted)
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 26)
+            .accessibilityElement(children: .combine)
+            sectionTitle("Storage")
+            ForEach([Screen.overview, .recommendations, .bigFiles]) { NavRow(screen: $0, badge: badge($0)) }
+            sectionTitle("Activity").padding(.top, 19)
+            ForEach([Screen.memory, .history]) { NavRow(screen: $0, badge: badge($0)) }
+            Spacer(minLength: 12)
+            DiskMeter()
+            Divider().padding(.bottom, 10)
+            NavRow(screen: .settings, badge: nil)
         }
-        .padding(.horizontal, Theme.Space.m)
-        .padding(.top, Theme.Space.xs)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 14)
+    }
+
+    private func sectionTitle(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .padding(.leading, 11)
+            .padding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-struct SidebarRow: View {
-    let screen: Screen
-    let selected: Bool
-    let badge: String?
-    let accent: Color
-    let action: () -> Void
-    @State private var hovering = false
+/// The app icon, or a tile with a drive symbol when running outside an app bundle.
+private struct AppMark: View {
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: screen.icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 22)
-                Text(screen.title)
-                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+        if Bundle.main.bundleIdentifier != nil {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "internaldrive.fill")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(
+                    LinearGradient(colors: [accent, accent.opacity(0.8)], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct NavRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.appAccent) private var accent
+    @State private var hover = false
+    let screen: Screen
+    let badge: String?
+
+    var body: some View {
+        let active = (model.screen ?? .overview) == screen
+        Button {
+            model.screen = screen
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: screen.icon).font(.system(size: 15, weight: .medium)).frame(width: 20)
+                Text(screen.title).font(.system(size: 13, weight: active ? .semibold : .medium))
+                Spacer(minLength: 0)
                 if let badge {
                     Text(badge)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
                         .fixedSize()
                 }
             }
-            .padding(.horizontal, Theme.Space.s)
-            .frame(height: 34)
-            .background(
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(Color.primary.opacity(selected ? 0.1 : (hovering ? 0.05 : 0)))
-            )
+            .padding(.horizontal, 10)
+            .frame(height: 36)
             .contentShape(Rectangle())
+            .foregroundStyle(active ? accent : Theme.ink)
+            .background(
+                active ? accent.opacity(0.12) : Color.primary.opacity(hover ? 0.05 : 0),
+                in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .keyboardShortcut(
-            KeyEquivalent(Character("\((Screen.allCases.firstIndex(of: screen) ?? 0) + 1)")), modifiers: .command
-        )
+        .padding(.vertical, 1)
+        .onHover { hover = $0 }
+        .keyboardShortcut(screen.shortcutKey, modifiers: .command)
         .help("\(screen.title) (⌘\((Screen.allCases.firstIndex(of: screen) ?? 0) + 1))")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(screen.title + (badge.map { ", \($0) to review" } ?? ""))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
 /// Disk meter and Full Disk Access status at the bottom of the sidebar.
-struct SidebarFooter: View {
+private struct DiskMeter: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: 8) {
             if let disk = model.disk, disk.total > 0 {
-                Text("Macintosh HD").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                UsageBar(fraction: Double(disk.used) / Double(disk.total))
-                Text("\(ByteFormat.string(disk.free)) free of \(ByteFormat.string(disk.total))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                HStack {
+                    Text("\(ByteFormat.string(disk.free)) free").fontWeight(.medium)
+                    Spacer()
+                    Text(ByteFormat.string(disk.total)).foregroundStyle(Theme.muted)
+                }
+                .font(.system(size: 11))
+                .monospacedDigit()
+                UsageBar(fraction: Double(disk.used) / Double(disk.total), color: accent)
+                    .accessibilityHidden(true)
             }
-            Divider().padding(.vertical, 2)
             if model.hasFullDiskAccess {
                 Label("Full Disk Access is on", systemImage: "lock.open.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
             } else {
                 Button {
                     model.showSetup = true
                 } label: {
                     Label("Turn on Full Disk Access", systemImage: "exclamationmark.lock.fill")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 11, weight: .medium))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .foregroundStyle(Theme.yourCall)
                 .help("Without it, macOS hides some folders and sizes come out too small.")
             }
         }
-        // Lines up with the sidebar rows' icons (12 outside + 8 inside).
-        .padding(.horizontal, Theme.Space.m + Theme.Space.s)
-        .padding(.vertical, Theme.Space.m)
-    }
-}
-
-/// Shown before the very first scan.
-struct FirstScanView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: Theme.Space.l) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 96, height: 96)
-            Text("See what's filling your Mac")
-                .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-            Text(
-                "Mac Space looks through your home folder and Applications, then shows your biggest folders, big files and things that are safe to clear."
-            )
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: 460)
-            Button("Scan My Mac") { model.scan() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-            VStack(spacing: Theme.Space.xs) {
-                if let disk = model.disk {
-                    Text("\(ByteFormat.string(disk.free)) free of \(ByteFormat.string(disk.total))")
-                        .monospacedDigit()
-                }
-                Label(
-                    "Only sizes are read, never what's inside your files. Nothing is removed unless you say so.",
-                    systemImage: "lock.shield")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        .padding(40)
-    }
-}
-
-/// Shown while the first scan runs.
-struct ScanningView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: Theme.Space.m) {
-            ProgressView().controlSize(.large)
-            Text("Looking through your Mac…").font(.title3.weight(.semibold))
-            Text("\(model.progressFiles.formatted()) files · \(ByteFormat.string(model.progressBytes))")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Text("This usually takes under a minute.").font(.callout).foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct ScanStatusBar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            if model.scanning {
-                ProgressView().controlSize(.small)
-                Text("Scanning… \(model.progressFiles.formatted()) files, \(ByteFormat.string(model.progressBytes))")
-                    .monospacedDigit()
-                Text(model.shortPath(model.progressPath))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.tertiary)
-            } else if let result = model.result {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.safe)
-                Text(
-                    "Last scan \(result.date.formatted(.relative(presentation: .named))) · \(result.root.fileCount.formatted()) files in \(Int(result.duration.rounded())) seconds"
-                )
-                .lineLimit(1)
-                if !result.skipped.isEmpty {
-                    Text("· \(result.skipped.count) folders were private")
-                        .foregroundStyle(Theme.yourCall)
-                        .help(
-                            model.hasFullDiskAccess
-                                ? "macOS keeps these folders private even with Full Disk Access."
-                                : "Turn on Full Disk Access to include them.")
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, Theme.Space.l)
-        .padding(.vertical, 7)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.horizontal, 11)
+        .padding(.bottom, 16)
     }
 }

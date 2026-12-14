@@ -5,6 +5,7 @@ import SwiftUI
 struct TrashConfirmView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAccent) private var accent
     @State private var checkedYourCall = false
 
     var body: some View {
@@ -12,119 +13,124 @@ struct TrashConfirmView: View {
         let total = items.reduce(Int64(0)) { $0 + $1.size }
         let yourCall = items.filter { model.yourCallPaths.contains($0.path) }
 
-        VStack(alignment: .leading, spacing: Theme.Space.l) {
-            HStack(spacing: Theme.Space.m) {
-                Image(systemName: "trash.circle.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 13) {
+                Image(systemName: "trash")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 46, height: 46)
+                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(items.count == 1 ? "Move this item to the Trash?" : "Move \(items.count) items to the Trash?")
-                        .font(.title3.weight(.semibold))
-                    Text("\(ByteFormat.string(total)) in total")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                        .font(.system(size: 19, weight: .semibold))
+                    Text("\(ByteFormat.string(total)) in total").foregroundStyle(Theme.muted).monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
             }
-
+            Divider()
             ScrollView {
-                VStack(spacing: 2) {
+                VStack(spacing: 11) {
                     ForEach(items) { item in
-                        HStack(spacing: Theme.Space.s) {
+                        HStack(spacing: 10) {
                             Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 20)
+                                .frame(width: 18)
+                                .foregroundStyle(accent)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(item.name).lineLimit(1)
+                                Text(item.name).lineLimit(1).truncationMode(.middle)
                                 Text(model.shortPath(item.folder))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                                    .lineLimit(1).truncationMode(.middle)
                             }
-                            Spacer(minLength: Theme.Space.s)
-                            if model.yourCallPaths.contains(item.path) {
-                                Badge(label: .yourCall)
-                            }
-                            SizeText(bytes: item.size).frame(width: 74, alignment: .trailing)
+                            Spacer(minLength: 8)
+                            if model.yourCallPaths.contains(item.path) { Tag(text: "Your call", color: Theme.yourCall) }
+                            SizeText(bytes: item.size).foregroundStyle(Theme.muted)
                         }
-                        .padding(.horizontal, Theme.Space.s)
-                        .padding(.vertical, 5)
+                        .accessibilityElement(children: .combine)
                     }
                 }
+                .padding(.vertical, 2)
             }
             .frame(maxHeight: 240)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.control).fill(Theme.cardFill))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control).strokeBorder(Theme.cardEdge))
-
+            Divider()
             if !yourCall.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Callout(
-                        text:
-                            "\(yourCall.count == 1 ? "1 item is" : "\(yourCall.count) items are") marked Your call (\(ByteFormat.string(yourCall.reduce(0) { $0 + $1.size }))). They may be your own files or app data that can't be downloaded again."
+                    Label(
+                        "\(yourCall.count == 1 ? "1 item is" : "\(yourCall.count) items are") your own files or app data (\(ByteFormat.string(yourCall.reduce(0) { $0 + $1.size }))). Some of it can't be downloaded again.",
+                        systemImage: "exclamationmark.triangle.fill"
                     )
+                    .foregroundStyle(Theme.yourCall)
+                    .fontWeight(.medium)
+                    .lineLimit(1...4)
                     HStack(spacing: Theme.Space.s) {
-                        CheckBox(state: checkedYourCall ? .on : .off, tint: Theme.yourCall) {
-                            checkedYourCall.toggle()
-                        }
+                        CheckBox(
+                            state: checkedYourCall ? .on : .off, tint: Theme.yourCall,
+                            label: "I've checked these and want them in the Trash"
+                        ) { checkedYourCall.toggle() }
                         Text("I've checked these and want them in the Trash")
                             .onTapGesture { checkedYourCall.toggle() }
                     }
                 }
             }
-
-            Label(
-                "Nothing is deleted yet. You can put items back from History or from the Trash in Finder. The space is freed when you empty the Trash.",
-                systemImage: "arrow.uturn.backward.circle"
+            Text(
+                "Nothing is deleted yet. Put items back from History or from the Trash in Finder. Moving them to the Trash won’t free space until you empty it."
             )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
+            .foregroundStyle(Theme.muted)
+            .lineSpacing(2)
+            .lineLimit(1...5)
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) {
+                Button("Cancel") {
                     model.pendingTrash = []
                     dismiss()
                 }
+                .buttonStyle(QuietStyle())
                 .keyboardShortcut(.cancelAction)
                 Button("Move to Trash") { model.confirmTrash() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryStyle())
                     .keyboardShortcut(.defaultAction)
                     .disabled(!yourCall.isEmpty && !checkedYourCall)
             }
         }
-        .padding(Theme.Space.xl)
-        .frame(width: 540)
+        .padding(24)
+        .frame(width: 500)
+        .background(Theme.surface)
     }
 }
 
-/// First-run help for Full Disk Access.
+/// Full Disk Access help: opens from the sidebar, and once by itself after the welcome pages.
 struct SetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.l) {
-            HStack(alignment: .top, spacing: Theme.Space.m) {
-                Image(systemName: model.hasFullDiskAccess ? "lock.open.fill" : "lock.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(model.hasFullDiskAccess ? Theme.safe : Theme.yourCall)
-                    .frame(width: 40)
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text(model.hasFullDiskAccess ? "Full Disk Access is on" : "Let Mac Space see your whole disk")
-                        .font(.title2.weight(.semibold))
+        let on = model.hasFullDiskAccess
+        let tint = on ? Theme.safe : Theme.yourCall
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: on ? "lock.open.fill" : "lock.fill")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 52, height: 52)
+                    .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(on ? "Full Disk Access is on" : "Let Mac Space see your whole disk")
+                        .font(.system(size: 20, weight: .bold))
                     Text(
-                        model.hasFullDiskAccess
+                        on
                             ? "Mac Space can now see every folder in your home folder."
                             : "Without Full Disk Access, macOS hides some folders (like Mail, Safari and app data), so sizes come out too small."
                     )
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1...5)
                 }
+                .accessibilityElement(children: .combine)
             }
 
-            if !model.hasFullDiskAccess {
-                Card {
+            if !on {
+                Surface(spacing: 14) {
                     Step(
                         number: 1,
                         text: "Click **Open System Settings** below. It opens Privacy & Security → Full Disk Access.")
@@ -144,32 +150,32 @@ struct SetupView: View {
                     systemImage: "lock.shield"
                 )
                 .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1...3)
             }
 
             HStack {
-                if model.hasFullDiskAccess {
+                if on {
                     Spacer()
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
+                    Button("Done") { dismiss() }.buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Not Now") { dismiss() }
+                    Button("Not Now") { dismiss() }.buttonStyle(QuietStyle())
                     Spacer()
                     Button("Reopen Mac Space") { model.reopen() }
+                        .buttonStyle(QuietStyle())
                         .help("macOS turns on Full Disk Access only after the app restarts.")
                     Button("Open System Settings") { model.openFullDiskAccessSettings() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(PrimaryStyle())
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
-        .padding(Theme.Space.xl)
-        .frame(width: 540)
+        .padding(26)
+        .frame(width: 520)
+        .background(Theme.surface)
         .task(id: model.hasFullDiskAccess) {
             // Once access is on, show the green "on" state briefly, then close.
-            guard model.hasFullDiskAccess else { return }
+            guard model.hasFullDiskAccess, !model.isFixture else { return }
             try? await Task.sleep(for: .seconds(2.5))
             dismiss()
         }
@@ -177,6 +183,7 @@ struct SetupView: View {
 }
 
 private struct Step: View {
+    @Environment(\.colorScheme) private var scheme
     let number: Int
     let text: LocalizedStringKey
 
@@ -184,66 +191,13 @@ private struct Step: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
             Text("\(number)")
                 .font(.callout.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(scheme == .light ? Color.white : Color.black)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(.tint))
-            Text(text).fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            Text(text).lineLimit(1...4)
         }
-    }
-}
-
-struct HistoryView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if model.history.isEmpty {
-            ContentUnavailableView(
-                "Nothing cleared yet", systemImage: "clock.arrow.circlepath",
-                description: Text("Everything you move to the Trash shows up here, with a way to put it back."))
-        } else {
-            Page {
-                PageIntro(text: Screen.history.intro)
-                Callout(
-                    text:
-                        "Items stay in the Trash until you empty it in Finder. Put Back works only while they're still there.",
-                    kind: .info)
-                ForEach(model.history) { record in
-                    Card {
-                        HStack {
-                            Text(record.date.formatted(date: .abbreviated, time: .shortened)).font(.headline)
-                            Spacer()
-                            SizeText(bytes: record.totalSize, font: .headline)
-                        }
-                        VStack(spacing: 2) {
-                            ForEach(record.items) { item in
-                                HStack(spacing: Theme.Space.s) {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text((item.originalPath as NSString).lastPathComponent).lineLimit(1)
-                                        Text(model.shortPath((item.originalPath as NSString).deletingLastPathComponent))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    Spacer(minLength: Theme.Space.s)
-                                    SizeText(bytes: item.size).frame(width: 74, alignment: .trailing)
-                                    Group {
-                                        if item.putBack {
-                                            Badge(text: "Put back", color: Theme.safe, systemImage: "checkmark")
-                                        } else {
-                                            Button("Put Back") { model.putBack(item, from: record) }
-                                        }
-                                    }
-                                    .frame(width: 100, alignment: .trailing)
-                                }
-                                .padding(.horizontal, Theme.Space.s)
-                                .padding(.vertical, 5)
-                                .hoverHighlight()
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(number)")
     }
 }
